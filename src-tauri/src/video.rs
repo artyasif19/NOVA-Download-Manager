@@ -305,6 +305,8 @@ async fn run_job(
 
     let mut cmd = tokio::process::Command::new(&ytdlp);
     cmd.arg("--ignore-config")
+        .arg("--encoding")
+        .arg("utf-8")
         .arg("--no-playlist")
         .arg("--newline")
         .arg("--no-colors")
@@ -331,6 +333,10 @@ async fn run_job(
         if let Some(dir) = ffmpeg.parent() {
             cmd.arg("--ffmpeg-location").arg(dir);
         }
+    }
+    let limit_kib = crate::net_config::speed_limit_kib();
+    if limit_kib > 0 {
+        cmd.arg("--limit-rate").arg(format!("{}K", limit_kib));
     }
     cmd.args(quality_args(&quality));
     cmd.arg(&url);
@@ -391,6 +397,8 @@ async fn run_job(
     let mut buf: Vec<u8> = Vec::new();
 
     let mut base_done: u64 = 0; // bytes of streams already finished (video before audio)
+    // one entry per downloaded stream (video, audio): (downloaded, total, finished)
+    let mut parts: Vec<(u64, u64, bool)> = Vec::new();
     let mut cur_done: u64 = 0;
     let mut cur_total: u64 = 0;
     let mut title: Option<String> = None;
@@ -436,8 +444,32 @@ async fn run_job(
                 title = Some(t.to_string());
             }
 
+            if let Some(last) = parts.last_mut() {
+                last.0 = cur_done;
+                last.1 = cur_total;
+            } else {
+                parts.push((cur_done, cur_total, false));
+            }
             let downloaded = base_done + cur_done;
             let total = (base_done + cur_total).max(downloaded);
+            let mut offset = 0u64;
+            let part_count = parts.len();
+            let segment_list: Vec<serde_json::Value> = parts
+                .iter()
+                .enumerate()
+                .map(|(i, (d, t, f))| {
+                    let start = offset;
+                    offset += *t;
+                    serde_json::json!({
+                        "id": i,
+                        "start_byte": start,
+                        "end_byte": offset,
+                        "downloaded_bytes": d,
+                        "speed_bytes_sec": if !*f && i + 1 == part_count { speed } else { 0 },
+                        "is_finished": f
+                    })
+                })
+                .collect();
             let _ = app.emit(
                 "download-progress",
                 VideoProgressPayload {
@@ -447,7 +479,7 @@ async fn run_job(
                     speed_bytes_sec: speed,
                     eta_seconds: eta,
                     filename: title.clone(),
-                    segments: Vec::new(),
+                    segments: segment_list,
                 },
             );
             if last_save.elapsed() > Duration::from_secs(2) {
@@ -456,6 +488,10 @@ async fn run_job(
             }
         } else if let Some(p) = line.strip_prefix("[download] Destination: ") {
             // A new stream (video or audio) is starting: bank the previous one
+            if let Some(last) = parts.last_mut() {
+                last.2 = true;
+            }
+            parts.push((0, 0, false));
             if cur_total > 0 {
                 base_done += cur_total;
                 cur_done = 0;
@@ -609,6 +645,8 @@ pub async fn probe_video_inner(app: &AppHandle, url: String) -> Result<VideoInfo
         cmd.arg("--proxy").arg(proxy);
     }
     cmd.arg("--ignore-config")
+        .arg("--encoding")
+        .arg("utf-8")
         .arg("--no-playlist")
         .arg("--no-warnings")
         .arg("--skip-download")

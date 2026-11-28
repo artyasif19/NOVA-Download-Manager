@@ -255,7 +255,8 @@ impl TorrentManager {
         } else {
             cmd.arg("--seed-time=0");
         }
-        let (down_kib, up_kib) = crate::net_config::torrent_limits_kib();
+        let (_, up_kib) = crate::net_config::torrent_limits_kib();
+        let down_kib = crate::net_config::effective_torrent_down_kib();
         if down_kib > 0 {
             cmd.arg(format!("--max-overall-download-limit={}K", down_kib));
         }
@@ -460,7 +461,8 @@ impl TorrentManager {
     /// Applies new overall limits / seeding rules to the running engine (they are also used at next start).
     pub async fn apply_global(&self) {
         if let Some((port, secret)) = self.daemon_info().await {
-            let (down, up) = crate::net_config::torrent_limits_kib();
+            let (_, up) = crate::net_config::torrent_limits_kib();
+            let down = crate::net_config::effective_torrent_down_kib();
             let ratio = crate::net_config::seed_ratio_x100();
             let mut opts = serde_json::Map::new();
             opts.insert("max-overall-download-limit".into(), json!(format!("{}K", down)));

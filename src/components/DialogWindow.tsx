@@ -13,15 +13,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { LogicalSize } from '@tauri-apps/api/dpi';
 import { DownloadItem, AppSettings } from '../types/download';
 import { loadStoredSettings } from '../services/storage';
 import { applyThemeToDocument } from '../utils/theme';
+import { pingQuality } from '../utils/ping';
 import { generateSegments } from '../services/downloadEngine';
 import { detectProtocol } from '../services/protocolParser';
 import {
   fetchAllDownloads,
   getNativeDefaultFolder,
   invokeCommand,
+  measurePing,
   pickFolder,
   probeVideo,
   resolutionName,
@@ -71,6 +74,75 @@ async function closeSelf() {
     window.close();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Small shared pieces: ping badge and speed graph
+// ---------------------------------------------------------------------------
+
+/** Latency to the download server with a plain-language rating, so anyone can tell if it is high or low */
+const PingBadge: React.FC<{ url?: string; className?: string }> = ({ url, className }) => {
+  const [ms, setMs] = useState<number | null>(null);
+  const [host, setHost] = useState('');
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!url || !/^(https?|ftp|sftp|ftps):\/\//i.test(url)) return;
+    let stop = false;
+    const run = async () => {
+      try {
+        const r = await measurePing(url);
+        if (!stop) {
+          setMs(r.ms);
+          setHost(r.host);
+          setFailed(false);
+        }
+      } catch {
+        if (!stop) setFailed(true);
+      }
+    };
+    run();
+    const t = setInterval(run, 10000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [url]);
+
+  if (failed && ms === null) return <div className={`text-[11px] text-slate-400 ${className || ''}`}>Ping: no answer from the server</div>;
+  if (ms === null) return <div className={`text-[11px] text-slate-400 ${className || ''}`}>Ping: measuring...</div>;
+  const q = pingQuality(ms);
+  return (
+    <div className={`flex items-center gap-2 text-[11px] ${className || ''}`} title={`${q.hint}\nServer: ${host}\n< 30 ms excellent, < 60 good, < 100 fair, < 200 high, above that very high`}>
+      <span className="text-slate-400">Ping</span>
+      <span className="font-mono text-slate-100">{ms.toFixed(0)} ms</span>
+      <span className={`px-1.5 py-0.5 rounded font-semibold bg-white/[0.08] ${q.color}`}>{q.label}</span>
+      <span className="text-slate-500 truncate">{q.hint}</span>
+    </div>
+  );
+};
+
+/** Live speed meter: the last couple of minutes of transfer speed */
+const SpeedGraph: React.FC<{ samples: number[]; color: string }> = ({ samples, color }) => {
+  const W = 540;
+  const H = 86;
+  const max = Math.max(1, ...samples) * 1.15;
+  const points = samples.map((v, i) => {
+    const x = samples.length <= 1 ? 0 : (i / (samples.length - 1)) * W;
+    const y = H - (v / max) * (H - 6) - 3;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = points.join(' ');
+  const area = points.length > 1 ? `0,${H} ${line} ${W},${H}` : '';
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full h-[86px] rounded-md bg-black/20 border border-white/[0.08]">
+      {[0.25, 0.5, 0.75].map((f) => (
+        <line key={f} x1="0" x2={W} y1={H * f} y2={H * f} stroke="rgba(148,163,184,0.18)" strokeWidth="1" strokeDasharray="4 4" />
+      ))}
+      {area && <polygon points={area} fill={color} opacity="0.22" />}
+      {points.length > 1 && <polyline points={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />}
+    </svg>
+  );
+};
 
 // ---------------------------------------------------------------------------
 // Download File Info
@@ -264,8 +336,8 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
   };
 
   return (
-    <div className="h-screen flex flex-col text-xs text-slate-200 select-none">
-      <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+    <div className="flex flex-col text-xs text-slate-200 select-none">
+      <div className="p-4 space-y-2.5">
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0 space-y-2.5">
             <div className="flex items-center gap-2">
@@ -363,6 +435,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
             {videoInfo.title}
           </div>
         )}
+        <PingBadge url={isTorrent ? undefined : data.url} />
         {error && <div className="text-rose-400 text-[11px]">{error}</div>}
       </div>
 
@@ -395,6 +468,8 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
 
 interface Seg {
   id: number;
+  start_byte?: number;
+  end_byte?: number;
   downloaded_bytes: number;
   speed_bytes_sec: number;
   is_finished: boolean;
@@ -410,6 +485,9 @@ const ProgressView: React.FC<{ id: string; settings: AppSettings }> = ({ id, set
   const [speed, setSpeed] = useState(0);
   const [eta, setEta] = useState(0);
   const [segments, setSegments] = useState<Seg[]>([]);
+  const [history, setHistory] = useState<number[]>([]);
+  const [peak, setPeak] = useState(0);
+  const firstEventAt = useRef<number>(0);
   const [error, setError] = useState('');
   const [finalPath, setFinalPath] = useState('');
   const [showDetails, setShowDetails] = useState(true);
@@ -464,6 +542,9 @@ const ProgressView: React.FC<{ id: string; settings: AppSettings }> = ({ id, set
         setDownloaded(p.downloaded_bytes);
         if (p.total_bytes > 0) setTotal(p.total_bytes);
         setSpeed(p.speed_bytes_sec || 0);
+        if (!firstEventAt.current) firstEventAt.current = Date.now();
+        setHistory((h) => [...h.slice(-89), p.speed_bytes_sec || 0]);
+        setPeak((m) => Math.max(m, p.speed_bytes_sec || 0));
         setEta(p.eta_seconds && p.eta_seconds > 0 ? p.eta_seconds : 0);
         if (p.filename) setFilename(p.filename);
         if (Array.isArray(p.segments)) setSegments(p.segments);
@@ -565,7 +646,7 @@ const ProgressView: React.FC<{ id: string; settings: AppSettings }> = ({ id, set
   );
 
   return (
-    <div className="h-screen flex flex-col text-xs text-slate-200 select-none">
+    <div className="flex flex-col text-xs text-slate-200 select-none pb-3">
       <div className="flex items-end gap-1 px-3 pt-3">
         {([
           ['status', 'Download status'],
@@ -669,23 +750,72 @@ const ProgressView: React.FC<{ id: string; settings: AppSettings }> = ({ id, set
         </div>
       </div>
 
-      {showDetails && segments.length > 0 && (
-        <div className="mx-3 mt-3 mb-3 flex-1 min-h-0 border border-white/[0.14] rounded-md overflow-y-auto">
-          <div className="grid grid-cols-[40px_1fr_1fr] px-2 py-1 bg-white/[0.08] text-slate-300 font-semibold sticky top-0">
-            <div>N.</div>
-            <div>Downloaded</div>
-            <div>Info</div>
-          </div>
-          {segments.map((s) => (
-            <div key={s.id} className="grid grid-cols-[40px_1fr_1fr] px-2 py-1 border-t border-white/[0.06] font-mono">
-              <div>{s.id + 1}</div>
-              <div>{formatBytes(s.downloaded_bytes)}</div>
-              <div className="text-slate-400">
-                {s.is_finished ? 'Finished' : status === 'downloading' ? 'Receiving data...' : 'Disconnect.'}
+      {showDetails && (
+        <>
+          {segments.length > 0 && (
+            <div className="mx-3 mt-3">
+              <div className="text-center text-slate-300 mb-1">Start positions and download progress by connections</div>
+              <div className="relative h-4 rounded bg-white/[0.08] border border-white/[0.12] overflow-hidden">
+                {(() => {
+                  const span = Math.max(1, total, ...segments.map((g) => g.end_byte || 0));
+                  return segments.map((g) => {
+                    const start = g.start_byte || 0;
+                    const end = g.end_byte || start;
+                    const width = Math.max(0, ((end - start) / span) * 100);
+                    const fill = end > start ? Math.min(100, (g.downloaded_bytes / (end - start)) * 100) : g.is_finished ? 100 : 0;
+                    return (
+                      <div
+                        key={g.id}
+                        className="absolute inset-y-0 border-r border-black/30"
+                        style={{ left: `${(start / span) * 100}%`, width: `${width}%` }}
+                      >
+                        <div className={`h-full ${g.is_finished ? 'bg-emerald-500' : accent.bg}`} style={{ width: `${fill}%` }} />
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
-          ))}
-        </div>
+          )}
+
+          <div className="mx-3 mt-3">
+            <div className="flex items-center justify-between mb-1">
+              <div className="text-slate-300 font-semibold">Speed meter</div>
+              <div className="font-mono text-slate-300 flex gap-4">
+                <span>Now {speed > 0 ? formatSpeed(speed) : '0 B/s'}</span>
+                <span>
+                  Average{' '}
+                  {firstEventAt.current && downloaded > 0
+                    ? formatSpeed(downloaded / Math.max(1, (Date.now() - firstEventAt.current) / 1000))
+                    : '-'}
+                </span>
+                <span>Peak {peak > 0 ? formatSpeed(peak) : '-'}</span>
+              </div>
+            </div>
+            <SpeedGraph samples={history.length ? history : [0]} color={status === 'error' ? '#f43f5e' : '#22d3ee'} />
+            <PingBadge url={item?.url} className="mt-2" />
+          </div>
+
+          {segments.length > 0 && (
+            <div className="mx-3 mt-3 max-h-52 border border-white/[0.14] rounded-md overflow-y-auto">
+              <div className="grid grid-cols-[40px_1fr_1fr] px-2 py-1 bg-white/[0.08] text-slate-300 font-semibold sticky top-0">
+                <div>N.</div>
+                <div>Downloaded</div>
+                <div>Info</div>
+              </div>
+              {segments.map((s2, idx) => (
+                <div key={s2.id} className="grid grid-cols-[40px_1fr_1fr] px-2 py-1 border-t border-white/[0.06] font-mono">
+                  <div>{s2.id + 1}</div>
+                  <div>{formatBytes(s2.downloaded_bytes)}</div>
+                  <div className="text-slate-400">
+                    {item?.protocol === 'video' ? (idx === 0 ? 'Video stream: ' : 'Audio stream: ') : ''}
+                    {s2.is_finished ? 'Completed.' : status === 'downloading' ? 'Receiving data...' : 'Disconnect.'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -709,7 +839,39 @@ export const DialogWindow: React.FC<{ kind: string; rawData: string }> = ({ kind
     applyThemeToDocument(settings);
   }, [settings]);
 
-  if (kind === 'confirm') return <ConfirmView data={data as ConfirmData} settings={settings} />;
-  if (kind === 'progress') return <ProgressView id={String(data.id || '')} settings={settings} />;
-  return <div className="p-4 text-slate-300">Unknown window.</div>;
+  // The window always fits its content (no empty space at the bottom)
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let last = 0;
+    const apply = async () => {
+      const h = Math.min(780, Math.max(220, Math.ceil(el.getBoundingClientRect().height)));
+      if (Math.abs(h - last) < 4) return;
+      last = h;
+      try {
+        await getCurrentWindow().setSize(new LogicalSize(window.innerWidth, h));
+      } catch {
+        /* resizing is optional */
+      }
+    };
+    const ro = new ResizeObserver(() => {
+      apply();
+    });
+    ro.observe(el);
+    apply();
+    return () => ro.disconnect();
+  }, [kind]);
+
+  return (
+    <div ref={wrapRef}>
+      {kind === 'confirm' ? (
+        <ConfirmView data={data as ConfirmData} settings={settings} />
+      ) : kind === 'progress' ? (
+        <ProgressView id={String(data.id || '')} settings={settings} />
+      ) : (
+        <div className="p-4 text-slate-300">Unknown window.</div>
+      )}
+    </div>
+  );
 };

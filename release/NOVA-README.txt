@@ -89,8 +89,12 @@ Project page:   https://github.com/artyasif19/NOVA-Download-Manager
    to download it (turn off in Settings > General).
  * When done: the toolbar menu can exit NOVA, put the PC to sleep or
    shut it down after the last download (20 second warning).
- * Tray: closing the window keeps NOVA running in the system tray
-   (right-click the tray icon > Exit NOVA to quit).
+ * Tray: closing the window keeps NOVA running in the system tray.
+   Right-click the tray icon for: Open, Add new download, Add batch
+   download, Downloads in progress, Speed Limiter (real overall
+   limit), Scheduler, Start / Stop main download queue, Options, Exit.
+ * Progress window: live speed meter (now / average / peak), the
+   connections map and a ping rating (green = fast, red = slow).
  * Updates: NOVA checks GitHub for a new version when it starts and
    shows what is new. "Update now" downloads the installer and
    updates NOVA in place (your settings and downloads stay).

@@ -62,6 +62,7 @@ export default function App() {
   const addOpenRef = useRef(false);
   const armedRef = useRef(false);
   const autoMagnetRef = useRef<((url: string) => void) | null>(null);
+  const downloadsRef = useRef<DownloadItem[]>([]);
   const autoAddRef = useRef(false);
 
   // Opens Add Download with a link (copied link, magnet: handler, second NOVA launch)
@@ -104,6 +105,31 @@ export default function App() {
           setIsAddModalOpen(true);
         });
         const c = await listen<{ url: string }>('open-link', (e) => openAddWithLink(e.payload.url));
+        // tray menu: Add download / Add batch / Scheduler / Options
+        const t1 = await listen<{ action: string }>('tray-action', (e) => {
+          const act = e.payload.action;
+          if (act === 'add') {
+            setVideoPrefill(null);
+            setIsAddModalOpen(true);
+          } else if (act === 'batch') {
+            setIsBatchOpen(true);
+          } else if (act === 'options') {
+            setIsSettingsModalOpen(true);
+          } else if (act === 'sched') {
+            const candidate = downloadsRef.current.find((d) => d.status === 'paused' || d.status === 'queued' || d.status === 'error');
+            if (candidate) {
+              setScheduledItem(candidate);
+              setIsScheduleModalOpen(true);
+            } else {
+              showToast('Select a download in the list, then use Schedule');
+            }
+          }
+        });
+        // tray menu: Speed Limiter
+        const t2 = await listen<{ kib: number }>('speed-limit-changed', (e) => {
+          const kib = e.payload.kib;
+          setSettings((prev) => ({ ...prev, speedLimitEnabled: kib > 0, speedLimitKBps: kib > 0 ? kib : prev.speedLimitKBps }));
+        });
         // downloads started from the small pop-up windows appear in the main list too
         const d = await listen<DownloadItem>('dialog-download-started', (e) => {
           const it = e.payload;
@@ -114,8 +140,10 @@ export default function App() {
           b();
           c();
           d();
+          t1();
+          t2();
         } else {
-          unlisteners.push(a, b, c, d);
+          unlisteners.push(a, b, c, d, t1, t2);
         }
         // magnet link or .torrent file NOVA was started with
         invokeCommand<string | null>('take_initial_link')
@@ -151,6 +179,16 @@ export default function App() {
     if (!isTauriEnvironment()) return;
     invokeCommand('set_max_concurrent', { value: settings.maxConcurrentDownloads }).catch(() => {});
   }, [settings.maxConcurrentDownloads]);
+
+  // Real overall speed limit (also used by the tray menu)
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    invokeCommand('set_speed_limit', { kib: settings.speedLimitEnabled ? Math.max(0, Math.floor(settings.speedLimitKBps)) : 0 }).catch(() => {});
+  }, [settings.speedLimitEnabled, settings.speedLimitKBps]);
+
+  useEffect(() => {
+    downloadsRef.current = downloads;
+  }, [downloads]);
 
   useEffect(() => {
     if (!isTauriEnvironment()) return;
@@ -870,12 +908,22 @@ export default function App() {
     handleAddDownload(item, true);
   };
 
+  const fullPathOf = (item: DownloadItem) => `${item.directory.replace(/[\\/]+$/, '')}\\${item.filename}`;
+
   const handleOpenFile = (item: DownloadItem) => {
-    showToast(`Opening file: ${item.filename}`);
+    if (!isTauriEnvironment()) {
+      showToast(`Opening file: ${item.filename}`);
+      return;
+    }
+    invokeCommand('open_file', { path: fullPathOf(item) }).catch(() => showToast('The file was not found'));
   };
 
   const handleOpenFolder = (item: DownloadItem) => {
-    showToast(`Opening directory in Explorer: ${item.directory}`);
+    if (!isTauriEnvironment()) {
+      showToast(`Opening directory in Explorer: ${item.directory}`);
+      return;
+    }
+    invokeCommand('reveal_file', { path: fullPathOf(item) }).catch(() => showToast('The folder was not found'));
   };
 
   const handleOpenSchedule = (item: DownloadItem) => {

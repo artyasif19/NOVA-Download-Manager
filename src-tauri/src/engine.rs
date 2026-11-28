@@ -1234,6 +1234,7 @@ impl DownloadEngine {
                         }
 
                         let bytes = chunk_result.map_err(|e| format!("Worker {} stream error: {}", seg_idx, e))?;
+                        crate::net_config::throttle(bytes.len()).await;
 
                         let bytes_to_write = if requested_range && (seg_downloaded + bytes.len() as u64 > expected_bytes) {
                             (expected_bytes.saturating_sub(seg_downloaded)) as usize

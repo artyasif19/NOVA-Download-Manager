@@ -7,6 +7,7 @@ mod video;
 mod host_setup;
 mod dialogs;
 mod updater;
+mod tray;
 mod net_config;
 mod torrent;
 
@@ -797,7 +798,7 @@ fn start_persistent_queue_worker(
             tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
             if let Ok(active) = db.get_active_downloads_count() {
                 let max_concurrent = net_config::max_concurrent();
-                if active < max_concurrent {
+                if net_config::queue_enabled() && active < max_concurrent {
                     let needed = max_concurrent - active;
                     if let Ok(queued) = db.claim_next_queued_downloads(needed) {
                         for q in queued {
@@ -900,37 +901,8 @@ fn main() {
                 }
             });
 
-            // System tray icon: left click opens NOVA, menu has Open / Exit
-            {
-                use tauri::menu::{Menu, MenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-                let show_item = MenuItem::with_id(app, "show", "Open NOVA", true, None::<&str>)?;
-                let quit_item = MenuItem::with_id(app, "quit", "Exit NOVA", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
-                let mut tray = TrayIconBuilder::new()
-                    .tooltip("NOVA Download Manager")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id.as_ref() {
-                        "show" => host_setup::bring_to_front(app),
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            host_setup::bring_to_front(tray.app_handle());
-                        }
-                    });
-                if let Some(icon) = app.default_window_icon() {
-                    tray = tray.icon(icon.clone());
-                }
-                let _ = tray.build(app)?;
-            }
+            // System tray icon and menu (Open, Add, Batch, Downloads in progress, Speed Limiter, ...)
+            tray::setup(app)?;
 
             // Started by Windows at login: stay out of the way
             if std::env::args().any(|a| a == "--minimized") {
@@ -968,6 +940,9 @@ fn main() {
             host_setup::reveal_file,
             net_config::set_network_config,
             net_config::set_max_concurrent,
+            net_config::set_speed_limit,
+            net_config::set_queue_running,
+            net_config::measure_ping,
             video::probe_video,
             host_setup::get_extension_info,
             host_setup::open_folder,

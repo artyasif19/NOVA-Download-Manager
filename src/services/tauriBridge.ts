@@ -510,3 +510,18 @@ export async function getYtdlpVersion(): Promise<string> {
 export async function updateYtdlp(): Promise<YtdlpUpdate> {
   return invoke<YtdlpUpdate>('update_ytdlp');
 }
+
+
+// ---------------------------------------------------------------------------
+// Ping and speed limit
+// ---------------------------------------------------------------------------
+
+export interface PingResult {
+  ms: number;
+  samples: number;
+  host: string;
+}
+
+export async function measurePing(url: string): Promise<PingResult> {
+  return invoke<PingResult>('measure_ping', { url });
+}

@@ -5,6 +5,7 @@
 
 import React, { useRef, useState } from 'react';
 import { Gauge, Play, Square, ArrowDown, ArrowUp, Activity, Wifi } from 'lucide-react';
+import { jitterQuality, pingQuality } from '../utils/ping';
 
 interface SpeedTestProps {
   accentClasses: { bg: string; text: string; border: string; badge: string };
@@ -226,9 +227,32 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({ accentClasses }) => {
             <div className="text-2xl font-bold text-slate-100 font-mono">
               {r.value === null ? '--' : r.value.toFixed(r.dec)}
               <span className="text-xs text-slate-400 font-normal ml-1">{r.unit}</span>
-            </div>
+            </div>            {r.value !== null && (r.name === 'Ping' || r.name === 'Jitter') && (() => {
+              const q = r.name === 'Ping' ? pingQuality(r.value) : jitterQuality(r.value);
+              return (
+                <div className="mt-1.5">
+                  <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold bg-white/[0.08] ${q.color}`}>{q.label}</span>
+                  <div className="text-[11px] text-slate-400 mt-1">{q.hint}</div>
+                </div>
+              );
+            })()}
           </div>
         ))}
+      </div>
+
+      <div className="bg-[#0d1016] border border-white/[0.08] rounded-xl p-4 text-[11px] text-slate-300 space-y-1.5">
+        <div className="font-semibold text-slate-200">How to read ping (ms = milliseconds)</div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1">
+          <span><span className="text-emerald-400 font-semibold">Under 30 ms</span> excellent</span>
+          <span><span className="text-lime-400 font-semibold">30 - 60 ms</span> good</span>
+          <span><span className="text-amber-300 font-semibold">60 - 100 ms</span> fair</span>
+          <span><span className="text-orange-400 font-semibold">100 - 200 ms</span> high</span>
+          <span><span className="text-rose-400 font-semibold">Over 200 ms</span> very high</span>
+        </div>
+        <div className="text-slate-400">
+          Ping is how long the server takes to answer. Low ping means pages and downloads start quickly. Jitter is how much
+          the ping jumps around; a steady connection has low jitter.
+        </div>
       </div>
 
       {history.length > 0 && (
