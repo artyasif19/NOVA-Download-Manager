@@ -75,6 +75,10 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
   const [info, setInfo] = useState<VideoInfo | null>(null);
   const [quality, setQuality] = useState('best');
   const [directory, setDirectory] = useState(settings.defaultFolder);
+  const [cookiesBrowser, setCookiesBrowser] = useState<'none' | 'firefox' | 'edge' | 'chrome' | 'brave'>(
+    settings.cookiesBrowser || 'none'
+  );
+  const [customCookies, setCustomCookies] = useState('');
   const [sentMsg, setSentMsg] = useState('');
 
   // player state
@@ -105,7 +109,7 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
     setSentMsg('');
     setQuality('best');
     try {
-      const result = await probeVideo(url);
+      const result = await probeVideo(url, cookiesBrowser, customCookies);
       setInfo(result);
     } catch (e: any) {
       setError(String(e?.message || e));
@@ -133,6 +137,8 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
       dateAdded: Date.now(),
       priority: 'normal',
       videoQuality: quality,
+      cookiesBrowser,
+      cookies: customCookies.trim() || undefined,
     };
     onAddDownload(item, true);
     setSentMsg('Download started. You can follow it in the Downloads tab.');
@@ -176,10 +182,9 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
   return (
     <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
       <div>
-        <h2 className="text-lg font-semibold text-slate-100">Media Grabber</h2>
+        <h2 className="text-lg font-semibold text-slate-100">Media Grabber (1,800+ Sites)</h2>
         <p className="text-slate-400 mt-0.5">
-          Paste a video link (YouTube, Vimeo, X, TikTok, Instagram, Facebook and more). Preview it, pick the exact
-          resolution, then download.
+          Paste any video/social link (YouTube, Instagram, Threads, X.com, Facebook, TikTok, Vimeo, Bilibili & 1,800+ sites). Preview it, pick the resolution, then download.
         </p>
       </div>
 
@@ -190,6 +195,7 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
       )}
 
       {/* Link bar */}
+      <div className="space-y-2">
       <div className="flex items-center gap-2">
         <div className="flex-1 relative">
           <Link2 className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -199,10 +205,22 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
             onKeyDown={(e) => {
               if (e.key === 'Enter') load();
             }}
-            placeholder="https://www.youtube.com/watch?v=..."
+            placeholder="https://www.instagram.com/reel/... or threads.net / x.com / youtube.com"
             className="w-full bg-[#0d1016] border border-white/[0.1] rounded-lg pl-9 pr-3 py-2.5 text-sm text-slate-200 font-mono focus:outline-none focus:border-white/30"
           />
         </div>
+        <select
+          value={cookiesBrowser}
+          onChange={(e) => setCookiesBrowser(e.target.value as any)}
+          title="Browser cookies for Instagram, Threads, Facebook, or X login-walled posts"
+          className="bg-[#0d1016] border border-white/[0.1] rounded-lg px-2.5 py-2.5 text-xs text-slate-200 cursor-pointer"
+        >
+          <option value="none">No browser cookies</option>
+          <option value="firefox">Cookies: Firefox</option>
+          <option value="edge">Cookies: Edge</option>
+          <option value="chrome">Cookies: Chrome</option>
+          <option value="brave">Cookies: Brave</option>
+        </select>
         <button
           onClick={load}
           disabled={loading || !desktop}
@@ -211,6 +229,16 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
           {loading ? 'Reading...' : 'Load video'}
         </button>
+      </div>
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={customCookies}
+          onChange={(e) => setCustomCookies(e.target.value)}
+          placeholder="Optional Cookie header (for login-required Instagram / Threads / Facebook / X posts)"
+          className="flex-1 bg-[#0d1016] border border-white/[0.08] rounded-md px-3 py-1.5 text-[11px] text-slate-300 font-mono focus:outline-none focus:border-white/25"
+        />
+      </div>
       </div>
 
       {error && (

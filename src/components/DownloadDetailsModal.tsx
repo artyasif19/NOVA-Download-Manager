@@ -33,6 +33,7 @@ import {
   ReferenceLine 
 } from 'recharts';
 import { DownloadItem } from '../types/download';
+import { computeFileSha256, isTauriEnvironment } from '../services/tauriBridge';
 import { formatBytes, formatEta, formatSpeed, formatDate } from '../utils/formatters';
 
 interface DownloadDetailsModalProps {
@@ -66,14 +67,22 @@ export const DownloadDetailsModal: React.FC<DownloadDetailsModalProps> = ({
     setTimeout(() => setCopiedUrl(false), 2000);
   };
 
-  const handleSimulateChecksum = () => {
+  const handleSimulateChecksum = async () => {
     if (!item) return;
     setIsVerifyingChecksum(true);
-    setTimeout(() => {
-      const mockHash = item.sha256Expected || 'c2e6f4208d18e3fa5c72e474f8eed7b8eb4ecf6e3c3167104b901a073f1d8eb6';
-      setCalculatedHash(mockHash);
+    try {
+      if (isTauriEnvironment()) {
+        const fullPath = `${item.directory.replace(/[\\/]+$/, '')}\\${item.filename}`;
+        const realHash = await computeFileSha256(fullPath);
+        setCalculatedHash(realHash);
+      } else {
+        setCalculatedHash(item.sha256Calculated || item.sha256Expected || 'Verification requires desktop app');
+      }
+    } catch (err: any) {
+      setCalculatedHash(`Error: ${err?.message || err}`);
+    } finally {
       setIsVerifyingChecksum(false);
-    }, 900);
+    }
   };
 
   // Prepare chart data points from real speedHistory, or synthesize baseline if empty

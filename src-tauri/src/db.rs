@@ -196,6 +196,15 @@ impl Database {
 
         // Migration check for existing databases
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN error_message TEXT", []);
+        // Ensure ON CONFLICT(download_id, segment_index) works without duplicate rows crashing migration
+        let _ = conn.execute(
+            "DELETE FROM download_segments WHERE id NOT IN (SELECT MAX(id) FROM download_segments GROUP BY download_id, segment_index)",
+            [],
+        );
+        let _ = conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_unique ON download_segments (download_id, segment_index)",
+            [],
+        );
 
         // Recover interrupted tasks after application restart: transition to paused
         let _ = conn.execute("UPDATE downloads SET status = 'paused' WHERE status = 'downloading'", []);
@@ -442,6 +451,99 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
         conn.execute("DELETE FROM download_segments WHERE download_id = ?1", params![id])?;
+        conn.execute("DELETE FROM secure_credentials WHERE download_id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Delete multiple downloads by ID in a single transaction
+    pub fn delete_downloads_batch(&self, ids: &[String]) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut removed = 0usize;
+        for id in ids {
+            tx.execute("DELETE FROM download_segments WHERE download_id = ?1", params![id])?;
+            tx.execute("DELETE FROM secure_credentials WHERE download_id = ?1", params![id])?;
+            removed += tx.execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Delete downloads matching a cleanup filter ('unfinished', 'completed', 'paused_failed', 'all')
+    /// and return the removed IDs so active tasks can also be stopped.
+    pub fn delete_by_status_filter(&self, filter: &str) -> Result<Vec<String>> {
+        let where_clause = match filter {
+            "unfinished" => "status != 'completed'",
+            "completed" => "status = 'completed'",
+            "paused_failed" | "failed" => "status IN ('paused', 'error')",
+            "all" => "1 = 1",
+            _ => return Ok(Vec::new()),
+        };
+
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let ids: Vec<String> = {
+            let query = format!("SELECT id FROM downloads WHERE {}", where_clause);
+            let mut stmt = tx.prepare(&query)?;
+            let mapped = stmt.query_map([], |row| row.get(0))?;
+            mapped.filter_map(|r| r.ok()).collect()
+        };
+
+        for id in &ids {
+            tx.execute("DELETE FROM download_segments WHERE download_id = ?1", params![id])?;
+            tx.execute("DELETE FROM secure_credentials WHERE download_id = ?1", params![id])?;
+            tx.execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    /// Update resolved filename, total size, range support, mime type, and etag after async probe
+    pub fn update_download_metadata(
+        &self,
+        id: &str,
+        filename: Option<&str>,
+        total_bytes: Option<u64>,
+        supports_range: Option<bool>,
+        mime_type: Option<&str>,
+        etag: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        if let Some(name) = filename {
+            if !name.is_empty() {
+                conn.execute(
+                    "UPDATE downloads SET filename = ?1 WHERE id = ?2",
+                    params![name, id],
+                )?;
+            }
+        }
+        if let Some(total) = total_bytes {
+            conn.execute(
+                "UPDATE downloads SET total_bytes = ?1 WHERE id = ?2",
+                params![total as i64, id],
+            )?;
+        }
+        if let Some(sr) = supports_range {
+            conn.execute(
+                "UPDATE downloads SET supports_range = ?1 WHERE id = ?2",
+                params![if sr { 1 } else { 0 }, id],
+            )?;
+        }
+        if let Some(mt) = mime_type {
+            conn.execute(
+                "UPDATE downloads SET mime_type = ?1 WHERE id = ?2",
+                params![mt, id],
+            )?;
+        }
+        if let Some(et) = etag {
+            conn.execute(
+                "UPDATE downloads SET etag = ?1 WHERE id = ?2",
+                params![et, id],
+            )?;
+        }
         Ok(())
     }
 

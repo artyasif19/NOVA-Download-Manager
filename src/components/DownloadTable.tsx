@@ -54,6 +54,11 @@ interface DownloadTableProps {
   onStop: (id: string) => void;
   onDelete: (id: string) => void;
   onRetry: (id: string) => void;
+  onResumeSelected?: () => void;
+  onPauseSelected?: () => void;
+  onDeleteSelected?: () => void;
+  onDeleteAllUnfinished?: () => void;
+  onClearSelection?: () => void;
   onOpenSchedule: (item: DownloadItem) => void;
   onOpenDetails: (item: DownloadItem) => void;
   onOpenFile: (item: DownloadItem) => void;
@@ -78,6 +83,11 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   onStop,
   onDelete,
   onRetry,
+  onResumeSelected,
+  onPauseSelected,
+  onDeleteSelected,
+  onDeleteAllUnfinished,
+  onClearSelection,
   onOpenSchedule,
   onOpenDetails,
   onOpenFile,
@@ -216,6 +226,57 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       className="flex-1 flex flex-col bg-[#0c0e12] overflow-hidden relative"
       onClick={() => setContextMenu(null)}
     >
+      {/* FDM-Style Selection Action Bar */}
+      {selectedIds.size > 0 && (
+        <div className="px-3 py-1.5 bg-[#151a24] border-b border-cyan-500/20 flex items-center justify-between text-xs shrink-0">
+          <div className="flex items-center gap-2">
+            <span className={`px-2 py-0.5 rounded font-semibold text-slate-950 ${accentClasses.bg}`}>
+              {selectedIds.size} marked
+            </span>
+            <span className="text-slate-400 text-[11px] hidden sm:inline">
+              Tip: Shift+Click selects a range, Del deletes marked, Ctrl+A selects all
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {onResumeSelected && (
+              <button
+                onClick={onResumeSelected}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-cyan-300"
+              >
+                <Play className="w-3 h-3" />
+                <span>Resume</span>
+              </button>
+            )}
+            {onPauseSelected && (
+              <button
+                onClick={onPauseSelected}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-amber-300"
+              >
+                <Pause className="w-3 h-3" />
+                <span>Pause</span>
+              </button>
+            )}
+            {onDeleteSelected && (
+              <button
+                onClick={onDeleteSelected}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-medium"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Delete Marked</span>
+              </button>
+            )}
+            {onClearSelection && (
+              <button
+                onClick={onClearSelection}
+                className="px-2 py-1 rounded text-slate-400 hover:text-slate-200 hover:bg-white/[0.06]"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Table Container */}
       <div className="flex-1 overflow-auto">
         <table className="w-full border-collapse text-left select-none text-xs">
@@ -359,7 +420,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
                   {/* File Size */}
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                     <div className="text-slate-200">
-                      {formatBytes(item.totalBytes)}
+                      {item.totalBytes > 0 ? formatBytes(item.totalBytes) : 'Unknown'}
                     </div>
                     <div className="text-[11px] text-slate-400">
                       {formatBytes(item.downloadedBytes)}
@@ -611,6 +672,59 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
           </button>
 
           <div className="h-px bg-white/[0.08] my-1" />
+
+          {selectedIds.size > 1 && onDeleteSelected && (
+            <>
+              {onResumeSelected && (
+                <button
+                  onClick={() => {
+                    onResumeSelected();
+                    setContextMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-cyan-300 hover:bg-white/[0.08] text-left"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Resume {selectedIds.size} Marked</span>
+                </button>
+              )}
+              {onPauseSelected && (
+                <button
+                  onClick={() => {
+                    onPauseSelected();
+                    setContextMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-amber-300 hover:bg-white/[0.08] text-left"
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                  <span>Pause {selectedIds.size} Marked</span>
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  onDeleteSelected();
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-rose-400 hover:bg-rose-500/10 text-left"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete {selectedIds.size} Marked</span>
+              </button>
+              <div className="h-px bg-white/[0.08] my-1" />
+            </>
+          )}
+
+          {onDeleteAllUnfinished && (
+            <button
+              onClick={() => {
+                onDeleteAllUnfinished();
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-amber-300 hover:bg-amber-500/10 text-left"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete All Unfinished</span>
+            </button>
+          )}
 
           <button
             onClick={() => {

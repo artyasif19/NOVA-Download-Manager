@@ -36,7 +36,7 @@ import {
 } from './services/storage';
 import { getAccentClasses, formatScheduledDateTime } from './utils/formatters';
 import { startRealDownload, pauseRealDownload, cancelRealDownload } from './services/realDownloader';
-import { UpdateInfo, checkForUpdate, updateYtdlp, classifyLink, readClipboardText, fetchAllDownloads, getNativeDefaultFolder, invokeCommand, isTauriEnvironment, setAutostart, setupNativeDownloadListeners } from './services/tauriBridge';
+import { UpdateInfo, checkForUpdate, updateYtdlp, classifyLink, readClipboardText, fetchAllDownloads, getNativeDefaultFolder, invokeCommand, isTauriEnvironment, setAutostart, setupNativeDownloadListeners, deleteDownloadsBatch, deleteDownloadsByFilter } from './services/tauriBridge';
 import { listen } from '@tauri-apps/api/event';
 
 export default function App() {
@@ -64,6 +64,7 @@ export default function App() {
   const autoMagnetRef = useRef<((url: string) => void) | null>(null);
   const downloadsRef = useRef<DownloadItem[]>([]);
   const autoAddRef = useRef(false);
+  const lastSelectedIdRef = useRef<string | null>(null);
 
   // Opens Add Download with a link (copied link, magnet: handler, second NOVA launch)
   const openAddWithLink = (url: string) => {
@@ -695,11 +696,24 @@ export default function App() {
   const handleToggleSelect = (id: string, shiftKey: boolean) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
+      if (shiftKey && lastSelectedIdRef.current) {
+        const ids = filteredDownloads.map(d => d.id);
+        const startIdx = ids.indexOf(lastSelectedIdRef.current);
+        const endIdx = ids.indexOf(id);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          for (let i = lo; i <= hi; i++) {
+            next.add(ids[i]);
+          }
+          return next;
+        }
+      }
       if (next.has(id)) {
         next.delete(id);
       } else {
         next.add(id);
       }
+      lastSelectedIdRef.current = id;
       return next;
     });
   };
@@ -774,11 +788,19 @@ export default function App() {
             url: item.url,
             directory: item.directory,
             quality: item.videoQuality || 'best',
+            cookies_browser: item.cookiesBrowser && item.cookiesBrowser !== 'none' ? item.cookiesBrowser : null,
+            cookies: item.cookies || null,
           },
         })
       : item.protocol === 'torrent'
       ? invokeCommand('start_torrent', {
-          request: { id: item.id, url: item.url, directory: item.directory },
+          request: {
+            id: item.id,
+            url: item.url,
+            directory: item.directory,
+            cookies: item.cookies || null,
+            headers: item.headers || null,
+          },
         })
       : invokeCommand('start_download', { request: item });
 
@@ -856,11 +878,116 @@ export default function App() {
     showToast(`Stopped selected downloads`);
   };
 
-  const handleClearCompleted = () => {
-    setDownloads(prev => prev.filter(d => d.status !== 'completed'));
-    setSelectedIds(new Set());
-    showToast('Cleaned completed downloads');
+  const handleDeleteSelected = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    ids.forEach((id) => {
+      activeTransfersRef.current.delete(id);
+      cancelRealDownload(id);
+    });
+    try {
+      await deleteDownloadsBatch(ids);
+      setDownloads(prev => prev.filter(d => !selectedIds.has(d.id)));
+      setSelectedIds(new Set());
+      showToast(`Deleted ${ids.length} marked download${ids.length === 1 ? '' : 's'}`);
+    } catch (err: any) {
+      showToast(`Delete marked failed: ${err?.message || err}`);
+    }
   };
+
+  const handleDeleteByFilter = async (filter: 'unfinished' | 'completed' | 'paused_failed' | 'all') => {
+    const labelMap: Record<typeof filter, string> = {
+      unfinished: 'all unfinished downloads',
+      completed: 'all completed downloads',
+      paused_failed: 'all paused and failed downloads',
+      all: 'ALL downloads from history',
+    };
+    if ((filter === 'unfinished' || filter === 'all') && !window.confirm(`Remove ${labelMap[filter]}?`)) {
+      return;
+    }
+
+    const matchPredicate = (d: DownloadItem) => {
+      if (filter === 'unfinished') return d.status !== 'completed';
+      if (filter === 'completed') return d.status === 'completed';
+      if (filter === 'paused_failed') return d.status === 'paused' || d.status === 'error';
+      return true;
+    };
+
+    const targets = downloads.filter(matchPredicate);
+    targets.forEach((d) => {
+      activeTransfersRef.current.delete(d.id);
+      cancelRealDownload(d.id);
+    });
+
+    try {
+      await deleteDownloadsByFilter(filter);
+      setDownloads(prev => prev.filter(d => !matchPredicate(d)));
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        targets.forEach(d => next.delete(d.id));
+        return next;
+      });
+      showToast(`Removed ${targets.length} item${targets.length === 1 ? '' : 's'} (${labelMap[filter]})`);
+    } catch (err: any) {
+      showToast(`Cleanup failed: ${err?.message || err}`);
+    }
+  };
+
+  const handlePauseAll = async () => {
+    const targets = downloads.filter(d => d.status === 'downloading' || d.status === 'queued');
+    for (const d of targets) {
+      activeTransfersRef.current.delete(d.id);
+      pauseRealDownload(d.id);
+      try {
+        await invokeCommand('pause_download', { id: d.id });
+      } catch {}
+    }
+    setDownloads(prev =>
+      prev.map(d => (d.status === 'downloading' || d.status === 'queued' ? { ...d, status: 'paused', speed: 0 } : d))
+    );
+    showToast(`Paused ${targets.length} download${targets.length === 1 ? '' : 's'}`);
+  };
+
+  const handleResumeAll = async () => {
+    const targets = downloads.filter(d => d.status === 'paused' || d.status === 'error');
+    let okCount = 0;
+    for (const d of targets) {
+      activeTransfersRef.current.delete(d.id);
+      try {
+        await invokeCommand('resume_download', { id: d.id });
+        okCount++;
+      } catch {}
+    }
+    setDownloads(prev =>
+      prev.map(d => (d.status === 'paused' || d.status === 'error' ? { ...d, status: 'downloading', errorMessage: undefined } : d))
+    );
+    showToast(`Resumed ${okCount} download${okCount === 1 ? '' : 's'}`);
+  };
+
+  const handleClearCompleted = () => {
+    handleDeleteByFilter('completed');
+  };
+
+  // Keyboard shortcuts: Ctrl+A (Select All visible), Delete (Delete Marked)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeView !== 'downloads' || isAddModalOpen || isSettingsModalOpen || isBatchOpen || isScheduleModalOpen || Boolean(detailedItem)) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelectedIds(new Set(filteredDownloads.map(d => d.id)));
+      } else if (e.key === 'Delete' && selectedIds.size > 0) {
+        e.preventDefault();
+        handleDeleteSelected();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleAddDownload = async (item: DownloadItem, startImmediately: boolean) => {
     try {
@@ -991,6 +1118,10 @@ export default function App() {
         onResumeSelected={handleResumeSelected}
         onPauseSelected={handlePauseSelected}
         onStopSelected={handleStopSelected}
+        onDeleteSelected={handleDeleteSelected}
+        onDeleteByFilter={handleDeleteByFilter}
+        onPauseAll={handlePauseAll}
+        onResumeAll={handleResumeAll}
         onScheduleSelected={handleScheduleSelected}
         onClearCompleted={handleClearCompleted}
         selectedCount={selectedIds.size}
@@ -1028,6 +1159,7 @@ export default function App() {
           accentClasses={accentClasses}
           onOpenBrowserHub={() => setActiveView('browser_hub')}
           onOpenAbout={() => setIsAboutModalOpen(true)}
+          defaultFolder={settings.defaultFolder}
         />
 
         {/* View Switcher Viewport */}
@@ -1042,6 +1174,11 @@ export default function App() {
             onStop={handleStop}
             onDelete={handleDelete}
             onRetry={handleRetry}
+            onResumeSelected={handleResumeSelected}
+            onPauseSelected={handlePauseSelected}
+            onDeleteSelected={handleDeleteSelected}
+            onDeleteAllUnfinished={() => handleDeleteByFilter('unfinished')}
+            onClearSelection={() => setSelectedIds(new Set())}
             onOpenSchedule={handleOpenSchedule}
             onOpenDetails={(item) => setDetailedItem(item)}
             onOpenFile={handleOpenFile}

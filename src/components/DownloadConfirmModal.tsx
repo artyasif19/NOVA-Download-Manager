@@ -101,8 +101,13 @@ export const DownloadConfirmModal: React.FC<DownloadConfirmModalProps> = ({
 
   const build = (status: DownloadItem['status']): DownloadItem => {
     const finalName = filename.trim() || 'download_' + Date.now();
-    const bytes = totalBytes > 0 ? totalBytes : 150 * 1024 * 1024;
-    const segs = supportsRange ? settings.maxConnectionsPerDownload : 1;
+    const bytes = totalBytes > 0 ? totalBytes : 0;
+    const isTorrentFile =
+      /\.torrent(\?|$)/i.test(request.url) ||
+      /\.torrent$/i.test(finalName) ||
+      /bittorrent/i.test(request.mimeType || '');
+    const proto: DownloadItem['protocol'] = isTorrentFile ? 'torrent' : detectProtocol(request.url);
+    const segs = bytes > 0 && supportsRange && proto !== 'torrent' ? settings.maxConnectionsPerDownload : 1;
     return {
       id: `dl-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
       url: request.url,
@@ -112,10 +117,10 @@ export const DownloadConfirmModal: React.FC<DownloadConfirmModalProps> = ({
       downloadedBytes: 0,
       speed: 0,
       status,
-      category,
-      protocol: detectProtocol(request.url),
+      category: proto === 'torrent' ? 'custom' : category,
+      protocol: proto,
       segmentsCount: segs,
-      segments: generateSegments(bytes, segs),
+      segments: bytes > 0 ? generateSegments(bytes, segs) : [],
       supportsRange,
       isResumable: supportsRange,
       etag: etag || undefined,

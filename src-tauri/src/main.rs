@@ -10,6 +10,7 @@ mod updater;
 mod tray;
 mod net_config;
 mod torrent;
+mod directory_browser;
 
 use std::sync::Arc;
 use std::path::PathBuf;
@@ -244,6 +245,132 @@ async fn verify_file_checksum(
     engine::verify_checksum(&file_path, &expected_sha256).await.map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn browse_remote_directory(
+    url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    cookies: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<directory_browser::DirectoryListing, String> {
+    let clean = url.trim().to_string();
+    let lower = clean.to_ascii_lowercase();
+    if lower.starts_with("ftp://") || lower.starts_with("ftps://") {
+        let norm = directory_browser::normalize_http_url(&clean);
+        tokio::task::spawn_blocking(move || {
+            directory_browser::browse_ftp_directory_blocking(
+                &norm,
+                username.as_deref(),
+                password.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| format!("Directory task error: {}", e))?
+    } else if lower.starts_with("http://") || lower.starts_with("https://") {
+        directory_browser::browse_http_directory(&clean, headers, cookies).await
+    } else {
+        Err("Directory browsing supports HTTP, HTTPS, FTP, and FTPS links".to_string())
+    }
+}
+
+#[tauri::command]
+async fn delete_downloads_batch(
+    ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    for id in &ids {
+        state.video.cancel(id);
+        state.torrent.cancel(id);
+        let _ = state.engine.pause_download(id).await;
+    }
+    state.db.delete_downloads_batch(&ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_downloads_by_filter(
+    filter: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let ids = state.db.delete_by_status_filter(&filter).map_err(|e| e.to_string())?;
+    for id in &ids {
+        state.video.cancel(id);
+        state.torrent.cancel(id);
+        let _ = state.engine.pause_download(id).await;
+    }
+    Ok(ids)
+}
+
+#[tauri::command]
+async fn compute_file_sha256(file_path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let mut f = std::fs::File::open(&file_path).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(hex::encode(hasher.finalize()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn get_disk_free_space(path: String) -> Result<u64, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                lpDirectoryName: *const u16,
+                lpFreeBytesAvailableToCaller: *mut u64,
+                lpTotalNumberOfBytes: *mut u64,
+                lpTotalNumberOfFreeBytes: *mut u64,
+            ) -> i32;
+        }
+        let mut probe = PathBuf::from(path.trim());
+        while !probe.exists() {
+            if let Some(parent) = probe.parent() {
+                probe = parent.to_path_buf();
+            } else {
+                break;
+            }
+        }
+        let wide: Vec<u16> = probe
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut free_avail: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut total_free: u64 = 0;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_avail,
+                &mut total_bytes,
+                &mut total_free,
+            )
+        };
+        if ok != 0 {
+            return Ok(free_avail);
+        }
+        return Err("Unable to query disk free space".to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Disk space query is Windows-only".to_string())
+    }
+}
+
 /// Helper to get user-configurable, safe destination directory
 fn get_safe_download_directory() -> PathBuf {
     let dir = if let Ok(user_profile) = std::env::var("USERPROFILE") {
@@ -456,8 +583,20 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                 && (val.get("video").and_then(|v| v.as_bool()).unwrap_or(false)
                                     || video::is_video_page_url(url_str));
 
-                            if url_str.starts_with("magnet:") {
-                                // Magnet link clicked in the browser: open the torrent pop-up
+                            let mime_lower = val
+                                .get("mime_type")
+                                .or_else(|| val.get("mimeType"))
+                                .and_then(|m| m.as_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let url_lower = url_str.to_ascii_lowercase();
+                            let is_torrent_link = url_lower.starts_with("magnet:")
+                                || url_lower.ends_with(".torrent")
+                                || url_lower.contains(".torrent?")
+                                || mime_lower.contains("bittorrent");
+
+                            if is_torrent_link {
+                                // Magnet or .torrent link clicked in the browser: open the torrent pop-up
                                 match video_mgr.app_handle() {
                                     Some(app) => {
                                         let payload = serde_json::json!({ "url": url_str, "torrent": true });
@@ -954,6 +1093,11 @@ fn main() {
             get_download_item,
             get_all_downloads,
             delete_download_item,
+            delete_downloads_batch,
+            delete_downloads_by_filter,
+            browse_remote_directory,
+            compute_file_sha256,
+            get_disk_free_space,
             verify_file_checksum
         ])
         .run(tauri::generate_context!())

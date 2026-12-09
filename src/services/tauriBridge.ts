@@ -338,8 +338,71 @@ export interface VideoInfo {
   best_audio_size: number;
 }
 
-export async function probeVideo(url: string): Promise<VideoInfo> {
-  return invoke<VideoInfo>('probe_video', { url });
+export async function probeVideo(url: string, cookiesBrowser?: string, cookies?: string): Promise<VideoInfo> {
+  return invoke<VideoInfo>('probe_video', {
+    url,
+    cookiesBrowser: cookiesBrowser && cookiesBrowser !== 'none' ? cookiesBrowser : null,
+    cookies: cookies && cookies.trim() ? cookies.trim() : null,
+  });
+}
+
+export interface DirectoryEntry {
+  name: string;
+  url: string;
+  is_dir: boolean;
+  size_bytes?: number | null;
+  size_label?: string | null;
+  extension?: string | null;
+}
+
+export interface DirectoryListing {
+  current_url: string;
+  parent_url?: string | null;
+  protocol: string;
+  entries: DirectoryEntry[];
+  total_files: number;
+  total_dirs: number;
+}
+
+export async function browseRemoteDirectory(
+  url: string,
+  options?: {
+    headers?: Record<string, string>;
+    cookies?: string;
+    username?: string;
+    password?: string;
+  }
+): Promise<DirectoryListing> {
+  return invoke<DirectoryListing>('browse_remote_directory', {
+    url,
+    headers: options?.headers ?? null,
+    cookies: options?.cookies ?? null,
+    username: options?.username ?? null,
+    password: options?.password ?? null,
+  });
+}
+
+export async function deleteDownloadsBatch(ids: string[]): Promise<number> {
+  if (!isTauriEnvironment()) return ids.length;
+  return invoke<number>('delete_downloads_batch', { ids });
+}
+
+export async function deleteDownloadsByFilter(filter: 'unfinished' | 'completed' | 'paused_failed' | 'all'): Promise<string[]> {
+  if (!isTauriEnvironment()) return [];
+  return invoke<string[]>('delete_downloads_by_filter', { filter });
+}
+
+export async function computeFileSha256(filePath: string): Promise<string> {
+  return invoke<string>('compute_file_sha256', { filePath });
+}
+
+export async function getDiskFreeSpace(path: string): Promise<number | null> {
+  if (!isTauriEnvironment() || !path) return null;
+  try {
+    return await invoke<number>('get_disk_free_space', { path });
+  } catch {
+    return null;
+  }
 }
 
 export interface ExtensionInfo {
@@ -429,7 +492,7 @@ export async function pickTorrentFile(): Promise<string | null> {
 export type LinkKind = 'magnet' | 'video' | 'file' | null;
 
 const VIDEO_SITES =
-  /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com)$/;
+  /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|music\.youtube\.com|vimeo\.com|dailymotion\.com|dai\.ly|twitch\.tv|tiktok\.com|instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|fb\.com|twitter\.com|x\.com|reddit\.com|redd\.it|soundcloud\.com|bilibili\.com|b23\.tv|rumble\.com|kick\.com|pinterest\.com|pin\.it|streamable\.com|vk\.com|vkvideo\.ru|ok\.ru|bsky\.app|odysee\.com|bitchute\.com|linkedin\.com|tumblr\.com)$/;
 const FILE_EXT =
   /\.(zip|rar|7z|tar|gz|bz2|xz|iso|img|exe|msi|dmg|pkg|apk|deb|rpm|pdf|epub|mobi|docx?|xlsx?|pptx?|mp3|flac|wav|aac|m4a|ogg|mp4|mkv|avi|mov|wmv|flv|webm|m4v|torrent|bin|jar|psd)$/i;
 

@@ -4,13 +4,17 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { classifyLink, invokeCommand, isTauriEnvironment, pickFolder, pickTorrentFile, probeVideo, resolutionName, VideoInfo } from '../services/tauriBridge';
+import { browseRemoteDirectory, classifyLink, DirectoryListing, invokeCommand, isTauriEnvironment, pickFolder, pickTorrentFile, probeVideo, resolutionName, VideoInfo } from '../services/tauriBridge';
 import { detectProtocol } from '../services/protocolParser';
 import { 
   X, 
   Download, 
   Globe, 
   Folder, 
+  FolderOpen,
+  ArrowUp,
+  Search,
+  File,
   Zap, 
   Layers, 
   Calendar, 
@@ -98,10 +102,18 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   }, [isOpen, settings.defaultFolder]);
 
   const [videoQuality, setVideoQuality] = useState<string>('best');
+  const [videoCookiesBrowser, setVideoCookiesBrowser] = useState<'none' | 'firefox' | 'edge' | 'chrome' | 'brave'>(
+    settings.cookiesBrowser || 'none'
+  );
   const isSpecial = protocol === 'video' || protocol === 'torrent';
   const [videoInfo, setVideoInfo] = useState<VideoInfo | null>(null);
   const [videoProbing, setVideoProbing] = useState(false);
   const [videoError, setVideoError] = useState('');
+  const [probeError, setProbeError] = useState('');
+  const [dirListing, setDirListing] = useState<DirectoryListing | null>(null);
+  const [dirLoading, setDirLoading] = useState(false);
+  const [dirSearch, setDirSearch] = useState('');
+  const [dirSelectedUrls, setDirSelectedUrls] = useState<Set<string>>(new Set());
 
   // Opened by the browser extension's "Download this video" button
   useEffect(() => {
@@ -142,7 +154,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       setVideoProbing(true);
       setVideoError('');
       try {
-        const info = await probeVideo(link);
+        const info = await probeVideo(link, videoCookiesBrowser, customCookies);
         if (cancelled) return;
         setVideoInfo(info);
         // keep an exact choice only if it still exists
@@ -159,13 +171,18 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       cancelled = true;
       clearTimeout(t);
     };
-  }, [url, protocol, isOpen]);
+  }, [url, protocol, isOpen, videoCookiesBrowser, customCookies]);
 
-  // Pages (not direct files) from well-known video sites are handled by the video downloader
+  // Pages (not direct files) from well-known video & social sites supported by yt-dlp (1,800+ sites)
   const isVideoSiteUrl = (u: string) => {
     try {
-      const h = new URL(u.trim()).hostname.toLowerCase();
-      return /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com)$/.test(h);
+      const parsed = new URL(u.trim());
+      const h = parsed.hostname.toLowerCase();
+      // Never intercept direct media binary files as web video pages
+      if (/\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|mp3|flac|wav|aac|zip|rar|7z|iso|exe|msi|torrent)$/i.test(parsed.pathname)) {
+        return false;
+      }
+      return /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|music\.youtube\.com|vimeo\.com|dailymotion\.com|dai\.ly|twitch\.tv|tiktok\.com|instagram\.com|instagr\.am|threads\.net|threads\.com|facebook\.com|fb\.watch|fb\.com|twitter\.com|x\.com|reddit\.com|redd\.it|soundcloud\.com|bilibili\.com|b23\.tv|rumble\.com|kick\.com|pinterest\.com|pin\.it|streamable\.com|vk\.com|vkvideo\.ru|ok\.ru|bsky\.app|odysee\.com|bitchute\.com|linkedin\.com|tumblr\.com|douyin\.com|xiaohongshu\.com|weibo\.com|crunchyroll\.com|loom\.com)$/.test(h);
     } catch {
       return false;
     }
@@ -176,9 +193,39 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     if (picked) setDirectory(picked);
   };
 
+  const openDirectoryBrowser = async (targetDirUrl: string) => {
+    if (!isTauriEnvironment()) return;
+    setDirLoading(true);
+    setProbeError('');
+    try {
+      const hdrs = customUserAgent ? { 'User-Agent': customUserAgent } : undefined;
+      const listing = await browseRemoteDirectory(targetDirUrl, {
+        headers: hdrs,
+        cookies: customCookies.trim() || undefined,
+        username: (protocol === 'ftp' || protocol === 'ftps') ? ftpUsername : undefined,
+        password: (protocol === 'ftp' || protocol === 'ftps') ? ftpPassword : undefined,
+      });
+      setDirListing(listing);
+      setUrl(listing.current_url);
+      setDirSelectedUrls(new Set());
+      setDirSearch('');
+    } catch (e: any) {
+      setProbeError(`Could not browse directory: ${e?.message || e}`);
+    } finally {
+      setDirLoading(false);
+    }
+  };
+
   // Auto-probe when URL looks complete
   const handleProbe = async (targetUrl = url) => {
     if (!targetUrl || targetUrl.length < 5) return;
+    setProbeError('');
+    setDirListing(null);
+
+    if (/^magnet:/i.test(targetUrl.trim()) || /\.torrent(\?|$)/i.test(targetUrl.trim())) {
+      setProtocol('torrent');
+      return;
+    }
     if (isVideoSiteUrl(targetUrl)) {
       setProtocol('video');
       return;
@@ -190,13 +237,28 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     if (isTauriEnvironment()) {
       try {
         const info = await invokeCommand<any>('probe_target_url', { url: targetUrl });
-        setFilename(info.filename || targetUrl.split('/').pop()?.split('?')[0] || 'download.dat');
+        if (info.is_magnet || info.is_torrent) {
+          setProtocol('torrent');
+          setFilename(info.filename || '');
+          return;
+        }
+        if (info.is_media_page) {
+          setProtocol('video');
+          return;
+        }
+        if (info.is_directory) {
+          await openDirectoryBrowser(targetUrl);
+          return;
+        }
+        const resolvedName = info.filename || targetUrl.split('/').pop()?.split('?')[0] || 'download.dat';
+        setFilename(resolvedName);
         setTotalBytes(info.total_bytes || 0);
         setSupportsRange(Boolean(info.supports_range));
         setIsResumable(Boolean(info.is_resumable));
+        setCategory(categorizeExtension(getFileExtension(resolvedName)));
         if (info.etag) setEtag(info.etag);
       } catch (e: any) {
-        alert(`Could not reach this URL: ${e?.message || e}`);
+        setProbeError(String(e?.message || e));
       } finally {
         setIsProbing(false);
       }
@@ -275,6 +337,8 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
         supportsRange: true,
         dateAdded: Date.now(),
         priority: 'normal',
+        cookies: customCookies.trim() || undefined,
+        headers: customUserAgent.trim() ? { 'User-Agent': customUserAgent.trim() } : undefined,
       };
       onAddDownload(torrentItem, true);
       onClose();
@@ -299,6 +363,8 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
         dateAdded: Date.now(),
         priority: 'normal',
         videoQuality,
+        cookiesBrowser: videoCookiesBrowser,
+        cookies: customCookies.trim() || undefined,
       };
       onAddDownload(videoItem, true);
       onClose();
@@ -312,8 +378,9 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     }
 
     const finalFilename = filename.trim() || 'download_' + Date.now();
-    const finalBytes = totalBytes > 0 ? totalBytes : 150 * 1024 * 1024;
-    const finalSegments = generateSegments(finalBytes, supportsRange ? segmentsCount : 1);
+    const finalBytes = totalBytes > 0 ? totalBytes : 0;
+    const effectiveSegs = finalBytes > 0 && supportsRange ? segmentsCount : 1;
+    const finalSegments = finalBytes > 0 ? generateSegments(finalBytes, effectiveSegs) : [];
 
     const creds: ProtocolCredentials | undefined = (protocol === 'ftp' || protocol === 'ftps' || protocol === 'sftp') ? {
       username: ftpUsername,
@@ -333,7 +400,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       status: startMode === 'immediate' ? 'downloading' : startMode === 'schedule' ? 'scheduled' : 'queued',
       category,
       protocol,
-      segmentsCount: supportsRange ? segmentsCount : 1,
+      segmentsCount: effectiveSegs,
       segments: finalSegments,
       supportsRange,
       isResumable,
@@ -433,7 +500,9 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
                   onChange={(e) => {
                     setUrl(e.target.value);
                     setProbeResult(null);
-                    if (/^magnet:/i.test(e.target.value.trim())) setProtocol('torrent');
+                    setProbeError('');
+                    setDirListing(null);
+                    if (/^magnet:/i.test(e.target.value.trim()) || /\.torrent(\?|$)/i.test(e.target.value.trim())) setProtocol('torrent');
                     else if (isVideoSiteUrl(e.target.value)) setProtocol('video');
                   }}
                   className="w-full bg-[#0d1016] border border-white/[0.1] rounded pl-8 pr-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-white/30 font-mono"
@@ -454,12 +523,12 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
               {!isSpecial && (<button
                 type="button"
                 onClick={() => handleProbe()}
-                disabled={!url || isProbing}
+                disabled={!url || isProbing || dirLoading}
                 className="px-3.5 py-2 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] rounded text-slate-200 font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-40 transition-colors"
               >
-                {isProbing ? (
+                {isProbing || dirLoading ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                ) : probeResult ? (
+                ) : probeResult || dirListing ? (
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
                   <Zap className="w-3.5 h-3.5 text-cyan-400" />
@@ -468,6 +537,216 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
               </button>)}
             </div>
           </div>
+
+          {probeError && (
+            <div className="p-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-200 text-[11px] space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                <span>{probeError}</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {/^https?:\/\//i.test(url.trim()) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProbeError('');
+                      setProtocol('video');
+                    }}
+                    className="px-2.5 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-slate-100 font-medium"
+                  >
+                    Try as Video / Social Page (1,800+ sites)
+                  </button>
+                )}
+                {/^(https?|ftp|ftps):\/\//i.test(url.trim()) && isTauriEnvironment() && (
+                  <button
+                    type="button"
+                    onClick={() => openDirectoryBrowser(url.trim())}
+                    className="px-2.5 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-slate-100 font-medium"
+                  >
+                    Browse as BDIX / Folder Index
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* BDIX / HTTP / FTP Directory Browser */}
+          {dirListing && (
+            <div className="bg-[#0d1017] border border-cyan-500/30 rounded-lg p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FolderOpen className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-100 text-xs">
+                      BDIX / Server Directory ({dirListing.total_dirs} folders, {dirListing.total_files} files)
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono truncate" title={dirListing.current_url}>
+                      {dirListing.current_url}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {dirListing.parent_url && (
+                    <button
+                      type="button"
+                      onClick={() => openDirectoryBrowser(dirListing.parent_url!)}
+                      className="flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 text-[11px]"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                      <span>Up</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDirListing(null)}
+                    className="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] text-slate-400 hover:text-white text-[11px]"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter files and folders..."
+                    value={dirSearch}
+                    onChange={(e) => setDirSearch(e.target.value)}
+                    className="w-full bg-[#121620] border border-white/[0.08] rounded pl-8 pr-2.5 py-1 text-[11px] text-slate-200 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fileUrls = dirListing.entries
+                      .filter((en) => !en.is_dir && (!dirSearch || en.name.toLowerCase().includes(dirSearch.toLowerCase())))
+                      .map((en) => en.url);
+                    setDirSelectedUrls((prev) =>
+                      prev.size === fileUrls.length && fileUrls.length > 0 ? new Set() : new Set(fileUrls)
+                    );
+                  }}
+                  className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 text-[11px] shrink-0"
+                >
+                  Toggle All Files
+                </button>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto rounded border border-white/[0.06] divide-y divide-white/[0.04] bg-[#0a0c11]">
+                {dirListing.entries
+                  .filter((en) => !dirSearch || en.name.toLowerCase().includes(dirSearch.toLowerCase()))
+                  .map((entry) => {
+                    const checked = dirSelectedUrls.has(entry.url);
+                    return (
+                      <div
+                        key={entry.url}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-white/[0.04] text-[11px]"
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          {entry.is_dir ? (
+                            <Folder className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setDirSelectedUrls((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(entry.url)) next.delete(entry.url);
+                                  else next.add(entry.url);
+                                  return next;
+                                });
+                              }}
+                              className="rounded border-white/20 bg-slate-800 text-cyan-500 cursor-pointer shrink-0"
+                            />
+                          )}
+                          {entry.is_dir ? (
+                            <button
+                              type="button"
+                              onClick={() => openDirectoryBrowser(entry.url)}
+                              className="text-amber-200 hover:underline truncate text-left font-medium"
+                              title={entry.url}
+                            >
+                              {entry.name}/
+                            </button>
+                          ) : (
+                            <span
+                              className="text-slate-200 truncate cursor-pointer"
+                              title={entry.url}
+                              onClick={() => {
+                                setDirSelectedUrls((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(entry.url)) next.delete(entry.url);
+                                  else next.add(entry.url);
+                                  return next;
+                                });
+                              }}
+                            >
+                              {entry.name}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                          {entry.is_dir ? 'Folder' : entry.size_label || 'File'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                {dirListing.entries.length === 0 && (
+                  <div className="p-3 text-slate-400 text-center">No files or folders found in this listing.</div>
+                )}
+              </div>
+
+              {dirSelectedUrls.size > 0 && (
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[11px] text-cyan-300 font-medium">
+                    {dirSelectedUrls.size} file{dirSelectedUrls.size === 1 ? '' : 's'} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chosen = dirListing.entries.filter((en) => !en.is_dir && dirSelectedUrls.has(en.url));
+                      const segs = settings.maxConnectionsPerDownload;
+                      const creds: ProtocolCredentials | undefined =
+                        protocol === 'ftp' || protocol === 'ftps'
+                          ? { username: ftpUsername, password: ftpPassword, port: ftpPort, passiveMode }
+                          : undefined;
+                      chosen.forEach((en, idx) => {
+                        const sz = en.size_bytes || 0;
+                        const proto = detectProtocol(en.url);
+                        const item: DownloadItem = {
+                          id: `dl-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 5)}`,
+                          url: en.url,
+                          filename: en.name,
+                          directory,
+                          totalBytes: sz,
+                          downloadedBytes: 0,
+                          speed: 0,
+                          status: startMode === 'immediate' ? 'downloading' : 'queued',
+                          category: categorizeExtension(getFileExtension(en.name)),
+                          protocol: proto,
+                          segmentsCount: sz > 0 && proto !== 'ftp' && proto !== 'ftps' ? segs : 1,
+                          segments: sz > 0 && proto !== 'ftp' && proto !== 'ftps' ? generateSegments(sz, segs) : [],
+                          supportsRange: true,
+                          credentials: creds,
+                          dateAdded: Date.now() + idx,
+                          priority: 'normal',
+                          headers: customUserAgent ? { 'User-Agent': customUserAgent } : undefined,
+                          cookies: customCookies.trim() || undefined,
+                        };
+                        onAddDownload(item, startMode === 'immediate');
+                      });
+                      onClose();
+                    }}
+                    className={`px-3.5 py-1.5 rounded-md font-bold text-slate-950 ${accentClasses.bg} text-[11px]`}
+                  >
+                    Download {dirSelectedUrls.size} Selected
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Protocol Credentials (shown for FTP / FTPS / SFTP) */}
           {(protocol === 'ftp' || protocol === 'ftps' || protocol === 'sftp') && (
@@ -641,15 +920,27 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
 
           {protocol === 'video' && (
             <div className="bg-[#0d1016] border border-white/[0.08] rounded-lg p-3 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="font-semibold text-slate-200 text-xs">Video quality</div>
-                {videoProbing && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>Reading available resolutions...</span>
-                  </div>
-                )}
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold text-slate-200 text-xs">Video quality (1,800+ Sites)</div>
+                <select
+                  value={videoCookiesBrowser}
+                  onChange={(e) => setVideoCookiesBrowser(e.target.value as any)}
+                  title="Browser cookies for Instagram, Threads, Facebook, or X posts"
+                  className="bg-[#121620] border border-white/[0.1] rounded px-2 py-1 text-[11px] text-slate-200 cursor-pointer"
+                >
+                  <option value="none">No browser cookies</option>
+                  <option value="firefox">Cookies: Firefox</option>
+                  <option value="edge">Cookies: Edge</option>
+                  <option value="chrome">Cookies: Chrome</option>
+                  <option value="brave">Cookies: Brave</option>
+                </select>
               </div>
+              {videoProbing && (
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Reading available resolutions...</span>
+                </div>
+              )}
 
               {videoInfo && (
                 <div className="flex items-center gap-2.5 p-2 rounded-md bg-white/[0.04] border border-white/[0.06]">
@@ -834,7 +1125,11 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
             )}
           </div>
 
-          {/* Advanced Accordion: Checksum & Custom Headers */}
+          </div>
+
+          </>)}
+
+          {/* Advanced Options: Available for HTTP/FTP, TorrentBD Cookies, and Video Cookies */}
           <div>
             <button
               type="button"
@@ -842,44 +1137,54 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
               className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
             >
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
-              <span>Advanced Options (SHA-256 Checksum & Custom Headers)</span>
+              <span>
+                {protocol === 'torrent'
+                  ? 'Advanced Options (Private Tracker Cookies for TorrentBD, etc.)'
+                  : protocol === 'video'
+                  ? 'Advanced Options (Custom Cookie Header)'
+                  : 'Advanced Options (SHA-256 Checksum & Custom Headers)'}
+              </span>
             </button>
 
             {showAdvanced && (
               <div className="mt-2 space-y-3 p-3 bg-[#0e1117] border border-white/[0.06] rounded-lg">
-                <div>
-                  <label className="text-[11px] font-medium text-slate-300 block mb-1">
-                    Expected SHA-256 Checksum (for file integrity verification)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. c2e6f4208d18e3fa5c72e474f8eed7b8..."
-                    value={sha256Expected}
-                    onChange={(e) => setSha256Expected(e.target.value)}
-                    className="w-full bg-[#0d1016] border border-white/[0.1] rounded px-3 py-1.5 text-xs text-slate-200 font-mono text-[11px]"
-                  />
-                </div>
+                {!isSpecial && (
+                  <>
+                    <div>
+                      <label className="text-[11px] font-medium text-slate-300 block mb-1">
+                        Expected SHA-256 Checksum (for file integrity verification)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. c2e6f4208d18e3fa5c72e474f8eed7b8..."
+                        value={sha256Expected}
+                        onChange={(e) => setSha256Expected(e.target.value)}
+                        className="w-full bg-[#0d1016] border border-white/[0.1] rounded px-3 py-1.5 text-xs text-slate-200 font-mono text-[11px]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-medium text-slate-300 block mb-1">
+                        Custom User-Agent
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Leave empty for default"
+                        value={customUserAgent}
+                        onChange={(e) => setCustomUserAgent(e.target.value)}
+                        className="w-full bg-[#0d1016] border border-white/[0.1] rounded px-3 py-1.5 text-xs text-slate-200 font-mono text-[11px]"
+                      />
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label className="text-[11px] font-medium text-slate-300 block mb-1">
-                    Custom User-Agent
+                    Custom Cookie Header (TorrentBD / Instagram / Threads / Facebook / authenticated sites)
                   </label>
                   <input
                     type="text"
-                    placeholder="Leave empty for default"
-                    value={customUserAgent}
-                    onChange={(e) => setCustomUserAgent(e.target.value)}
-                    className="w-full bg-[#0d1016] border border-white/[0.1] rounded px-3 py-1.5 text-xs text-slate-200 font-mono text-[11px]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-medium text-slate-300 block mb-1">
-                    Custom Cookie Header (for authenticated sessions)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="session_id=...; auth_token=..."
+                    placeholder="uid=...; pass=... or sessionid=..."
                     value={customCookies}
                     onChange={(e) => setCustomCookies(e.target.value)}
                     className="w-full bg-[#0d1016] border border-white/[0.1] rounded px-3 py-1.5 text-xs text-slate-200 font-mono text-[11px]"
@@ -888,8 +1193,6 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
               </div>
             )}
           </div>
-
-          </>)}
 
           {/* Action Buttons */}
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">

@@ -55,6 +55,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableFloatingSniffer: true,
   floatingSnifferMinVideoDuration: 5,
   excludedDomains: ['localhost', '127.0.0.1'],
+  cookiesBrowser: 'none',
 };
 
 export const DEFAULT_CUSTOM_CATEGORIES: CustomCategory[] = [

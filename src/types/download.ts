@@ -88,6 +88,7 @@ export interface DownloadItem {
   isRealDownload?: boolean;
   speedHistory?: SpeedHistoryPoint[];
   videoQuality?: string; // video-site downloads: best | 1080 | 720 | 480 | audio
+  cookiesBrowser?: 'none' | 'firefox' | 'edge' | 'chrome' | 'brave';
   etaSeconds?: number; // seconds remaining reported by the engine (video downloads)
 }
 
@@ -134,6 +135,7 @@ export interface AppSettings {
   enableFloatingSniffer: boolean;
   floatingSnifferMinVideoDuration: number;
   excludedDomains: string[];
+  cookiesBrowser?: 'none' | 'firefox' | 'edge' | 'chrome' | 'brave';
 }
 
 export interface SpeedHistoryPoint {

@@ -19,7 +19,10 @@ import {
   CheckSquare,
   FileCheck2,
   FolderDown,
-  Calendar
+  Calendar,
+  ChevronDown,
+  PauseCircle,
+  PlayCircle
 } from 'lucide-react';
 import { AppSettings } from '../types/download';
 
@@ -28,6 +31,10 @@ interface TopToolbarProps {
   onResumeSelected: () => void;
   onPauseSelected: () => void;
   onStopSelected: () => void;
+  onDeleteSelected: () => void;
+  onDeleteByFilter: (filter: 'unfinished' | 'completed' | 'paused_failed' | 'all') => void;
+  onPauseAll: () => void;
+  onResumeAll: () => void;
   onScheduleSelected?: () => void;
   onClearCompleted: () => void;
   selectedCount: number;
@@ -53,9 +60,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onResumeSelected,
   onPauseSelected,
   onStopSelected,
+  onDeleteSelected,
+  onDeleteByFilter,
+  onPauseAll,
+  onResumeAll,
   onScheduleSelected,
   onClearCompleted,
   selectedCount,
+  totalCount,
   settings,
   onUpdateSettings,
   onOpenSettings,
@@ -65,6 +77,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   accentClasses,
 }) => {
   const [showSpeedPopover, setShowSpeedPopover] = useState(false);
+  const [showCleanupMenu, setShowCleanupMenu] = useState(false);
 
   return (
     <div className="h-12 bg-[#101319] border-b border-white/[0.07] px-3 flex items-center justify-between shrink-0 gap-3">
@@ -110,6 +123,38 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <span className="hidden sm:inline">Stop</span>
         </button>
 
+        <button
+          onClick={onDeleteSelected}
+          disabled={selectedCount === 0}
+          title={selectedCount > 0 ? `Delete ${selectedCount} marked downloads (Del)` : 'Select items to delete'}
+          className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40 disabled:hover:bg-transparent rounded-md transition-colors"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">
+            {selectedCount > 0 ? `Delete (${selectedCount})` : 'Delete'}
+          </span>
+        </button>
+
+        <button
+          onClick={onPauseAll}
+          disabled={totalCount === 0}
+          title="Pause all active and queued downloads"
+          className="hidden xl:flex items-center gap-1 px-2 py-1.5 text-xs text-slate-300 hover:text-amber-300 hover:bg-white/[0.06] disabled:opacity-40 rounded-md transition-colors"
+        >
+          <PauseCircle className="w-3.5 h-3.5" />
+          <span>Pause All</span>
+        </button>
+
+        <button
+          onClick={onResumeAll}
+          disabled={totalCount === 0}
+          title="Resume all paused/failed downloads"
+          className="hidden xl:flex items-center gap-1 px-2 py-1.5 text-xs text-slate-300 hover:text-emerald-300 hover:bg-white/[0.06] disabled:opacity-40 rounded-md transition-colors"
+        >
+          <PlayCircle className="w-3.5 h-3.5" />
+          <span>Resume All</span>
+        </button>
+
         {onScheduleSelected && (
           <button
             onClick={onScheduleSelected}
@@ -143,14 +188,73 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <option value="shutdown">When done: shut down PC</option>
         </select>
 
-        <button
-          onClick={onClearCompleted}
-          title="Clear all completed downloads from history"
-          className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-white/[0.06] rounded-md transition-colors"
-        >
-          <Trash2 className="w-3.5 h-3.5 text-slate-400" />
-          <span className="hidden md:inline">Clean Up</span>
-        </button>
+        <div className="relative">
+          <button
+            onClick={() => setShowCleanupMenu((v) => !v)}
+            title="Clean up marked, unfinished, or completed downloads"
+            className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-white/[0.06] rounded-md transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+            <span className="hidden md:inline">Clean Up</span>
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          {showCleanupMenu && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setShowCleanupMenu(false)} />
+              <div className="absolute left-0 top-full mt-1.5 w-52 bg-[#161a22] border border-white/[0.12] rounded-lg shadow-2xl py-1 z-50 text-xs">
+                <button
+                  disabled={selectedCount === 0}
+                  onClick={() => {
+                    onDeleteSelected();
+                    setShowCleanupMenu(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-white/[0.08] disabled:opacity-40 flex items-center justify-between"
+                >
+                  <span>Delete Marked</span>
+                  {selectedCount > 0 && <span className="text-[10px] font-mono text-rose-400">{selectedCount}</span>}
+                </button>
+                <button
+                  onClick={() => {
+                    onDeleteByFilter('unfinished');
+                    setShowCleanupMenu(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-amber-300 hover:bg-amber-500/10"
+                >
+                  Delete All Unfinished
+                </button>
+                <button
+                  onClick={() => {
+                    onClearCompleted();
+                    setShowCleanupMenu(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-white/[0.08]"
+                >
+                  Delete All Completed
+                </button>
+                <button
+                  onClick={() => {
+                    onDeleteByFilter('paused_failed');
+                    setShowCleanupMenu(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-white/[0.08]"
+                >
+                  Delete Paused / Failed
+                </button>
+                <div className="h-px bg-white/[0.08] my-1" />
+                <button
+                  onClick={() => {
+                    onDeleteByFilter('all');
+                    setShowCleanupMenu(false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-500/10"
+                >
+                  Delete All Downloads
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Secondary Controls & View Switcher */}

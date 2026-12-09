@@ -121,20 +121,19 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
     const segs = settings.maxConnectionsPerDownload;
     links.forEach((link, i) => {
       const filename = nameFromUrl(link);
-      const bytes = 150 * 1024 * 1024;
       const item: DownloadItem = {
         id: `dl-${Date.now()}-${i}-${Math.random().toString(36).substr(2, 5)}`,
         url: link,
         filename,
         directory,
-        totalBytes: bytes,
+        totalBytes: 0,
         downloadedBytes: 0,
         speed: 0,
         status: startNow ? 'downloading' : 'queued',
         category: categorizeExtension(getFileExtension(filename)),
         protocol: detectProtocol(link),
         segmentsCount: segs,
-        segments: generateSegments(bytes, segs),
+        segments: [],
         supportsRange: true,
         dateAdded: Date.now() + i,
         priority: 'normal',

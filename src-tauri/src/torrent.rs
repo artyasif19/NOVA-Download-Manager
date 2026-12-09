@@ -21,6 +21,10 @@ pub struct TorrentRequest {
     /// magnet link, link to a .torrent file, or the path of a .torrent file on this PC
     pub url: String,
     pub directory: String,
+    #[serde(default)]
+    pub cookies: Option<String>,
+    #[serde(default)]
+    pub headers: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,6 +164,15 @@ impl TorrentManager {
             error_message: None,
         };
         self.inner.db.insert_download(&rec).map_err(|e| e.to_string())?;
+        if req.cookies.is_some() || req.headers.is_some() {
+            let _ = self.inner.db.save_secure_credentials(
+                &req.id,
+                None,
+                None,
+                req.headers.as_ref(),
+                req.cookies.as_deref(),
+            );
+        }
         self.spawn_job(app, req.id.clone(), url, directory);
         Ok(req.id)
     }
@@ -244,6 +257,9 @@ impl TorrentManager {
             .arg("--bt-enable-lpd=true")
             .arg("--enable-peer-exchange=true")
             .arg("--bt-max-peers=120")
+            .arg("--bt-tracker-connect-timeout=15")
+            .arg("--bt-tracker-timeout=15")
+            .arg("--check-certificate=false")
             .arg("--quiet=true")
             .arg(format!("--stop-with-process={}", std::process::id()));
         if let Some(p) = crate::net_config::current_proxy() {
@@ -436,7 +452,7 @@ impl TorrentManager {
             "info_hash": st.get("infoHash").and_then(|h| h.as_str()).unwrap_or(""),
             "comment": bt.get("comment").and_then(|c| c.as_str()).unwrap_or(""),
             "creation_date": bt.get("creationDate").and_then(|c| c.as_u64()).unwrap_or(0),
-            "private": false,
+            "private": bt.get("info").and_then(|i| i.get("private")).and_then(|p| p.as_u64().or_else(|| p.as_str().and_then(|s| s.parse().ok()))).map(|v| v == 1).unwrap_or(false),
             "dir": st.get("dir").and_then(|d| d.as_str()).unwrap_or(""),
             "trackers": announce,
             "files": files,
@@ -552,12 +568,31 @@ impl TorrentManager {
         };
 
         let options = json!({ "dir": directory });
-        let added = if url.starts_with("magnet:") || url.starts_with("http://") || url.starts_with("https://") {
+        let saved_creds = db.get_secure_credentials(&id).ok().flatten();
+        let added = if url.starts_with("magnet:") {
             self.rpc_raw(port, &secret, "aria2.addUri", vec![json!([url]), options]).await
+        } else if url.starts_with("http://") || url.starts_with("https://") {
+            match fetch_torrent_or_magnet(
+                &url,
+                saved_creds.as_ref().and_then(|c| c.cookies.as_deref()),
+                saved_creds.as_ref().and_then(|c| c.headers.as_ref()),
+            ).await {
+                Ok(FetchedTorrent::Magnet(magnet_url)) => {
+                    self.rpc_raw(port, &secret, "aria2.addUri", vec![json!([magnet_url]), options]).await
+                }
+                Ok(FetchedTorrent::TorrentBytes(bytes)) => {
+                    self.rpc_raw(port, &secret, "aria2.addTorrent", vec![json!(base64(&bytes)), json!([]), options]).await
+                }
+                Err(e) => Err(e),
+            }
         } else {
             match std::fs::read(&url) {
                 Ok(bytes) => {
-                    self.rpc_raw(port, &secret, "aria2.addTorrent", vec![json!(base64(&bytes)), json!([]), options]).await
+                    if !bytes.starts_with(b"d") {
+                        Err("This file is not a valid bencoded .torrent file".to_string())
+                    } else {
+                        self.rpc_raw(port, &secret, "aria2.addTorrent", vec![json!(base64(&bytes)), json!([]), options]).await
+                    }
                 }
                 Err(e) => Err(format!("Cannot read the .torrent file: {}", e)),
             }
@@ -770,4 +805,104 @@ pub async fn set_torrent_settings(
     crate::net_config::store_torrent_settings(seed_ratio, down_kib, up_kib);
     state.torrent.apply_global().await;
     Ok(())
+}
+
+enum FetchedTorrent {
+    Magnet(String),
+    TorrentBytes(Vec<u8>),
+}
+
+/// Fetches an HTTP/HTTPS .torrent URL (e.g. private trackers like torrentbd.com) with optional
+/// cookies/headers and follows redirects cleanly — catching magnet: redirects and HTML login walls.
+async fn fetch_torrent_or_magnet(
+    initial_url: &str,
+    cookies: Option<&str>,
+    headers: Option<&HashMap<String, String>>,
+) -> Result<FetchedTorrent, String> {
+    let mut current_url = crate::directory_browser::normalize_http_url(initial_url);
+
+    for _hop in 0..10 {
+        let parsed = url::Url::parse(&current_url).map_err(|e| format!("Invalid torrent URL: {}", e))?;
+        let is_local = parsed
+            .host_str()
+            .map(crate::directory_browser::is_private_or_local_host)
+            .unwrap_or(false);
+
+        let mut builder = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none());
+
+        if is_local {
+            builder = builder.no_proxy().danger_accept_invalid_certs(true);
+        } else {
+            builder = builder.proxy(reqwest::Proxy::custom(|_url| {
+                crate::net_config::current_proxy().and_then(|p| reqwest::Url::parse(&p).ok())
+            }));
+        }
+
+        let client = builder.build().map_err(|e| e.to_string())?;
+        let mut req = client.get(&current_url);
+        if let Some(hdrs) = headers {
+            for (k, v) in hdrs {
+                if !k.eq_ignore_ascii_case("host") && !k.eq_ignore_ascii_case("content-length") {
+                    if let Ok(val) = reqwest::header::HeaderValue::from_str(v) {
+                        req = req.header(k, val);
+                    }
+                }
+            }
+        }
+        if let Some(ck) = cookies {
+            if !ck.trim().is_empty() {
+                req = req.header("Cookie", ck.trim());
+            }
+        }
+
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch .torrent from {}: {}", current_url, e))?;
+
+        let status = resp.status();
+        if status.is_redirection() {
+            if let Some(loc) = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) {
+                let loc_trimmed = loc.trim();
+                if loc_trimmed.to_ascii_lowercase().starts_with("magnet:") {
+                    return Ok(FetchedTorrent::Magnet(loc_trimmed.to_string()));
+                }
+                current_url = parsed
+                    .join(loc_trimmed)
+                    .map(|u| u.to_string())
+                    .unwrap_or_else(|_| loc_trimmed.to_string());
+                continue;
+            }
+        }
+
+        if !status.is_success() {
+            return Err(format!("Tracker returned HTTP {} while downloading .torrent", status));
+        }
+
+        let bytes = resp.bytes().await.map_err(|e| format!("Failed reading .torrent response: {}", e))?.to_vec();
+        let trimmed_start = bytes.iter().position(|b| !b.is_ascii_whitespace()).map(|i| &bytes[i..]).unwrap_or(&bytes);
+
+        if trimmed_start.starts_with(b"<!DOCTYPE")
+            || trimmed_start.starts_with(b"<html")
+            || trimmed_start.starts_with(b"<HTML")
+            || trimmed_start.starts_with(b"<head")
+        {
+            return Err(
+                "This link returned a web/login page instead of a .torrent file. For private trackers like torrentbd.com, paste your browser Cookie under Advanced Options or download the .torrent file first and open it in NOVA."
+                    .to_string(),
+            );
+        }
+
+        if !bytes.starts_with(b"d") {
+            return Err("Downloaded response is not a valid bencoded .torrent file.".to_string());
+        }
+
+        return Ok(FetchedTorrent::TorrentBytes(bytes));
+    }
+
+    Err("Too many redirects while fetching .torrent file".to_string())
 }

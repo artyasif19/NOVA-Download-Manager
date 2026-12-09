@@ -7,13 +7,17 @@
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use futures_util::StreamExt;
 use parking_lot::RwLock;
 use reqwest::header::{HeaderValue, ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
 use tokio::sync::broadcast;
 use crate::db::{Database, DownloadRecord};
 
@@ -27,6 +31,14 @@ pub struct ProbeInfo {
     pub is_resumable: bool,
     pub mime_type: Option<String>,
     pub etag: Option<String>,
+    #[serde(default)]
+    pub is_directory: bool,
+    #[serde(default)]
+    pub is_torrent: bool,
+    #[serde(default)]
+    pub is_magnet: bool,
+    #[serde(default)]
+    pub is_media_page: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,8 +106,20 @@ pub struct ActiveDownloadTask {
     pub cancel_tx: broadcast::Sender<()>,
 }
 
+struct ActiveTaskGuard {
+    id: String,
+    active_tasks: Arc<RwLock<HashMap<String, ActiveDownloadTask>>>,
+}
+
+impl Drop for ActiveTaskGuard {
+    fn drop(&mut self) {
+        self.active_tasks.write().remove(&self.id);
+    }
+}
+
 pub struct DownloadEngine {
     client: reqwest::Client,
+    direct_client: reqwest::Client,
     db: Arc<Database>,
     active_tasks: Arc<RwLock<HashMap<String, ActiveDownloadTask>>>,
     app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
@@ -104,9 +128,11 @@ pub struct DownloadEngine {
 impl DownloadEngine {
     pub fn new(db: Arc<Database>) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NOVA-Download-Manager/2.4")
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 NOVA-Download-Manager/2.5")
             .pool_max_idle_per_host(32)
-            .tcp_keepalive(std::time::Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(45))
+            .tcp_keepalive(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::limited(10))
             // Proxy chosen in NOVA's settings (checked on every request); otherwise the system proxy is used
             .proxy(reqwest::Proxy::custom(|_url| {
@@ -115,12 +141,37 @@ impl DownloadEngine {
             .build()
             .expect("Failed to initialize reqwest client");
 
+        // Direct client for local / LAN / BDIX IPs (e.g. http://172.16.50.7/) — always bypasses proxy and tolerates self-signed certs
+        let direct_client = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 NOVA-Download-Manager/2.5")
+            .pool_max_idle_per_host(32)
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
+            .tcp_keepalive(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::limited(10))
+            .no_proxy()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .expect("Failed to initialize direct reqwest client");
+
         Self {
             client,
+            direct_client,
             db,
             active_tasks: Arc::new(RwLock::new(HashMap::new())),
             app_handle: Arc::new(RwLock::new(None)),
         }
+    }
+
+    fn client_for_url(&self, raw_url: &str) -> &reqwest::Client {
+        if let Ok(parsed) = url::Url::parse(raw_url) {
+            if let Some(host) = parsed.host_str() {
+                if crate::directory_browser::is_private_or_local_host(host) {
+                    return &self.direct_client;
+                }
+            }
+        }
+        &self.client
     }
 
     pub fn set_app_handle(&self, handle: tauri::AppHandle) {
@@ -161,19 +212,38 @@ impl DownloadEngine {
         }
     }
 
-    /// Probe server capabilities across protocols (HTTP, HTTPS, FTP, FTPS, SFTP)
+    /// Probe server capabilities across protocols (HTTP, HTTPS, FTP, FTPS, SFTP, Magnet/.torrent, BDIX)
     /// Never invents fake file sizes or claims unsupported resume capabilities.
     pub async fn probe_url(&self, url: &str) -> Result<ProbeInfo, String> {
         let clean = url.trim();
-        let protocol = if clean.starts_with("sftp://") {
+        let lower = clean.to_ascii_lowercase();
+
+        if lower.starts_with("magnet:") {
+            return Ok(ProbeInfo {
+                url: clean.to_string(),
+                protocol: "torrent".to_string(),
+                filename: "Magnet Torrent".to_string(),
+                total_bytes: 0,
+                supports_range: true,
+                is_resumable: true,
+                mime_type: Some("application/x-bittorrent".to_string()),
+                etag: None,
+                is_directory: false,
+                is_torrent: true,
+                is_magnet: true,
+                is_media_page: false,
+            });
+        }
+
+        let protocol = if lower.starts_with("sftp://") {
             "sftp"
-        } else if clean.starts_with("ftps://") {
+        } else if lower.starts_with("ftps://") {
             "ftps"
-        } else if clean.starts_with("ftp://") {
+        } else if lower.starts_with("ftp://") {
             "ftp"
-        } else if clean.starts_with("https://") {
+        } else if lower.starts_with("https://") {
             "https"
-        } else if clean.starts_with("http://") {
+        } else if lower.starts_with("http://") {
             "http"
         } else {
             return Err(format!("Unsupported protocol in URL: {}", mask_credentials(clean)));
@@ -181,7 +251,7 @@ impl DownloadEngine {
 
         // 1. Handle FTP and FTPS protocols with real client probe
         if protocol == "ftp" || protocol == "ftps" {
-            let clean_str = clean.to_string();
+            let clean_str = crate::directory_browser::normalize_http_url(clean);
             let is_ftps = protocol == "ftps";
             return tokio::task::spawn_blocking(move || Self::probe_ftp(&clean_str, is_ftps))
                 .await
@@ -190,16 +260,18 @@ impl DownloadEngine {
 
         // 2. Handle SFTP protocol with real SSH/SFTP probe
         if protocol == "sftp" {
-            let clean_str = clean.to_string();
+            let clean_str = crate::directory_browser::normalize_http_url(clean);
             return tokio::task::spawn_blocking(move || Self::probe_sftp(&clean_str))
                 .await
                 .map_err(|e| format!("SFTP probe task error: {}", e))?;
         }
 
-        // 3. Handle HTTP / HTTPS protocols
-        let head_res = self.client.head(clean).send().await;
+        // 3. Handle HTTP / HTTPS / BDIX protocols
+        let norm = crate::directory_browser::normalize_http_url(clean);
+        let http_client = self.client_for_url(&norm);
+        let head_res = http_client.head(&norm).send().await;
 
-        let (resp, total_bytes, supports_range, mime_type, etag, disp_header) = match head_res {
+        let (total_bytes, supports_range, mime_type, etag, disp_header, _used_get) = match head_res {
             Ok(r) if r.status().is_success() => {
                 let mut bytes = 0u64;
                 if let Some(val) = r.headers().get(CONTENT_LENGTH) {
@@ -224,18 +296,28 @@ impl DownloadEngine {
                     .and_then(|v| v.to_str().ok())
                     .map(String::from);
 
-                (Some(r), bytes, range, mime, etag_val, disp)
+                (bytes, range, mime, etag_val, disp, false)
             }
             _ => {
-                // If HEAD fails or is rejected by server (405 Method Not Allowed),
+                // If HEAD fails or is rejected by server (405 Method Not Allowed / 403 / timeout),
                 // probe with a lightweight Range GET request for byte 0: bytes=0-0
-                let range_probe = self.client.get(clean)
+                let mut probe_resp = http_client.get(&norm)
                     .header(RANGE, "bytes=0-0")
                     .send()
                     .await;
 
-                match range_probe {
+                // Some BDIX/HFS servers reject Range: bytes=0-0 with 416; retry plain GET
+                if let Ok(ref r) = probe_resp {
+                    if r.status().as_u16() == 416 {
+                        probe_resp = http_client.get(&norm).send().await;
+                    }
+                }
+
+                match probe_resp {
                     Ok(r) => {
+                        if !r.status().is_success() {
+                            return Err(format!("Server returned HTTP {} for {}", r.status(), mask_credentials(&norm)));
+                        }
                         let mut bytes = 0u64;
                         let mut range = false;
 
@@ -243,14 +325,13 @@ impl DownloadEngine {
                             range = true;
                             if let Some(cr) = r.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
                                 if let Some(slash_idx) = cr.rfind('/') {
-                                    let total_str = &cr[slash_idx + 1..].trim();
-                                    if *total_str != "*" {
+                                    let total_str = cr[slash_idx + 1..].trim();
+                                    if total_str != "*" {
                                         bytes = total_str.parse::<u64>().unwrap_or(0);
                                     }
                                 }
                             }
                         } else if r.status().is_success() {
-                            // Server returned 200 OK: Range header ignored, Range NOT supported!
                             range = false;
                             if let Some(len) = r.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
                                 bytes = len.parse::<u64>().unwrap_or(0);
@@ -269,24 +350,66 @@ impl DownloadEngine {
                             .and_then(|v| v.to_str().ok())
                             .map(String::from);
 
-                        (Some(r), bytes, range, mime, etag_val, disp)
+                        (bytes, range, mime, etag_val, disp, true)
                     }
-                    Err(e) => return Err(format!("Network probe failed for {}: {}", mask_credentials(clean), e)),
+                    Err(e) => return Err(format!("Network probe failed for {}: {}", mask_credentials(&norm), e)),
                 }
             }
         };
 
-        let filename = extract_filename(clean, disp_header.as_deref());
+        let filename = extract_filename(&norm, disp_header.as_deref());
+        let mime_lower = mime_type.as_deref().unwrap_or("").to_ascii_lowercase();
+        let is_media_page = crate::video::is_video_page_url(&norm);
+        let is_torrent = filename.to_ascii_lowercase().ends_with(".torrent")
+            || mime_lower.contains("application/x-bittorrent")
+            || mime_lower.contains("application/bittorrent");
+
+        // Detect HTML directory index (e.g. BDIX servers like http://172.16.50.7/)
+        let mut is_directory = false;
+        if !is_torrent && !is_media_page && (mime_lower.contains("text/html") || norm.ends_with('/')) {
+            if let Ok(resp) = http_client.get(&norm).send().await {
+                if resp.status().is_success() {
+                    let final_u = resp.url().to_string();
+                    let resp_mime = resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if resp_mime.contains("text/html") || norm.ends_with('/') {
+                        let mut body_buf = Vec::with_capacity(65536);
+                        let mut stream = resp.bytes_stream();
+                        while let Some(Ok(chunk)) = stream.next().await {
+                            let take = chunk.len().min(262_144usize.saturating_sub(body_buf.len()));
+                            body_buf.extend_from_slice(&chunk[..take]);
+                            if body_buf.len() >= 262_144 {
+                                break;
+                            }
+                        }
+                        let html = String::from_utf8_lossy(&body_buf);
+                        if let Ok(listing) = crate::directory_browser::parse_html_directory(&html, &final_u) {
+                            if !listing.entries.is_empty() || (norm.ends_with('/') && html.to_ascii_lowercase().contains("<a ")) {
+                                is_directory = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Ok(ProbeInfo {
-            url: mask_credentials(clean),
-            protocol: protocol.to_string(),
+            url: mask_credentials(&norm),
+            protocol: if is_torrent { "torrent".to_string() } else { protocol.to_string() },
             filename,
             total_bytes,
             supports_range,
             is_resumable: supports_range,
             mime_type,
             etag,
+            is_directory,
+            is_torrent,
+            is_magnet: false,
+            is_media_page,
         })
     }
 
@@ -299,18 +422,29 @@ impl DownloadEngine {
         let port = parsed.port().unwrap_or(21);
         let user = parsed.username();
         let pass = parsed.password().unwrap_or("");
-        let path = parsed.path().trim_start_matches('/');
+        let decoded_path = crate::directory_browser::percent_decode_str(parsed.path());
+        let path = decoded_path.trim_start_matches('/');
 
         let auth_user = if user.is_empty() { "anonymous" } else { user };
         let auth_pass = if user.is_empty() { "anonymous@nova" } else { pass };
 
-        let (total_bytes, is_resumable) = if is_ftps {
+        let sock_addr = format!("{}:{}", host, port)
+            .to_socket_addrs()
+            .map_err(|e| format!("DNS resolution failed for {}:{}: {}", host, port, e))?
+            .next()
+            .ok_or_else(|| format!("No IP address resolved for {}:{}", host, port))?;
+
+        let looks_like_dir = url.ends_with('/') || path.is_empty();
+
+        let (total_bytes, is_resumable, is_directory) = if is_ftps {
             let connector = suppaftp::NativeTlsConnector::from(
-                suppaftp::native_tls::TlsConnector::new()
+                suppaftp::native_tls::TlsConnector::builder()
+                    .danger_accept_invalid_certs(true)
+                    .build()
                     .map_err(|e| format!("TLS init failed: {}", e))?
             );
 
-            let stream = suppaftp::NativeTlsFtpStream::connect((host, port))
+            let stream = suppaftp::NativeTlsFtpStream::connect_timeout(sock_addr, Duration::from_secs(15))
                 .map_err(|e| format!("FTPS connection failed for {}:{}: {}", host, port, e))?;
 
             let mut stream = stream.into_secure(connector, host)
@@ -322,17 +456,24 @@ impl DownloadEngine {
             stream.transfer_type(suppaftp::types::FileType::Binary)
                 .map_err(|e| format!("FTPS binary mode failed: {}", e))?;
 
-            let total_bytes = match stream.size(path) {
-                Ok(sz) => sz as u64,
-                Err(_) => 0u64,
+            let (total_bytes, is_dir) = if looks_like_dir {
+                (0u64, true)
+            } else {
+                match stream.size(path) {
+                    Ok(sz) => (sz as u64, false),
+                    Err(_) => {
+                        let list_ok = stream.list(Some(path)).map(|l| !l.is_empty()).unwrap_or(false);
+                        (0u64, list_ok)
+                    }
+                }
             };
 
-            let is_resumable = stream.resume_transfer(0).is_ok();
+            let is_resumable = !is_dir && stream.resume_transfer(0).is_ok();
             let _ = stream.quit();
 
-            (total_bytes, is_resumable)
+            (total_bytes, is_resumable, is_dir)
         } else {
-            let mut stream = suppaftp::FtpStream::connect((host, port))
+            let mut stream = suppaftp::FtpStream::connect_timeout(sock_addr, Duration::from_secs(15))
                 .map_err(|e| format!("FTP connection failed for {}:{}: {}", host, port, e))?;
 
             stream.login(auth_user, auth_pass)
@@ -341,15 +482,22 @@ impl DownloadEngine {
             stream.transfer_type(suppaftp::types::FileType::Binary)
                 .map_err(|e| format!("FTP binary mode failed: {}", e))?;
 
-            let total_bytes = match stream.size(path) {
-                Ok(sz) => sz as u64,
-                Err(_) => 0u64,
+            let (total_bytes, is_dir) = if looks_like_dir {
+                (0u64, true)
+            } else {
+                match stream.size(path) {
+                    Ok(sz) => (sz as u64, false),
+                    Err(_) => {
+                        let list_ok = stream.list(Some(path)).map(|l| !l.is_empty()).unwrap_or(false);
+                        (0u64, list_ok)
+                    }
+                }
             };
 
-            let is_resumable = stream.resume_transfer(0).is_ok();
+            let is_resumable = !is_dir && stream.resume_transfer(0).is_ok();
             let _ = stream.quit();
 
-            (total_bytes, is_resumable)
+            (total_bytes, is_resumable, is_dir)
         };
 
         let filename = extract_filename_from_url(url);
@@ -363,6 +511,10 @@ impl DownloadEngine {
             is_resumable,
             mime_type: Some("application/octet-stream".to_string()),
             etag: None,
+            is_directory,
+            is_torrent: false,
+            is_magnet: false,
+            is_media_page: false,
         })
     }
 
@@ -373,9 +525,16 @@ impl DownloadEngine {
         let port = parsed.port().unwrap_or(22);
         let user = parsed.username();
         let pass = parsed.password().unwrap_or("");
-        let path = parsed.path().trim_start_matches('/');
+        let decoded_path = crate::directory_browser::percent_decode_str(parsed.path());
+        let path = decoded_path.trim_start_matches('/');
 
-        let tcp = std::net::TcpStream::connect((host, port))
+        let sock_addr = format!("{}:{}", host, port)
+            .to_socket_addrs()
+            .map_err(|e| format!("DNS resolution failed for {}:{}: {}", host, port, e))?
+            .next()
+            .ok_or_else(|| format!("No IP address resolved for {}:{}", host, port))?;
+
+        let tcp = std::net::TcpStream::connect_timeout(&sock_addr, Duration::from_secs(15))
             .map_err(|e| format!("SFTP TCP connection failed for {}:{}: {}", host, port, e))?;
         let mut sess = ssh2::Session::new()
             .map_err(|e| format!("Failed to create SSH session: {}", e))?;
@@ -394,7 +553,8 @@ impl DownloadEngine {
         let stat = sftp.stat(Path::new(path))
             .map_err(|e| format!("SFTP remote file not found or inaccessible at '{}': {}", path, e))?;
 
-        let total_bytes = stat.size.unwrap_or(0);
+        let is_directory = stat.is_dir();
+        let total_bytes = if is_directory { 0 } else { stat.size.unwrap_or(0) };
         let filename = extract_filename_from_url(url);
 
         Ok(ProbeInfo {
@@ -402,10 +562,14 @@ impl DownloadEngine {
             protocol: "sftp".to_string(),
             filename,
             total_bytes,
-            supports_range: total_bytes > 0,
-            is_resumable: total_bytes > 0,
+            supports_range: !is_directory && total_bytes > 0,
+            is_resumable: !is_directory && total_bytes > 0,
             mime_type: Some("application/octet-stream".to_string()),
             etag: None,
+            is_directory,
+            is_torrent: false,
+            is_magnet: false,
+            is_media_page: false,
         })
     }
 
@@ -418,6 +582,7 @@ impl DownloadEngine {
         target_path: PathBuf,
         is_ftps: bool,
         app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
+        _task_guard: ActiveTaskGuard,
     ) {
         let dl_id = req.id.clone();
         let expected_total_bytes = req.total_bytes;
@@ -446,7 +611,18 @@ impl DownloadEngine {
         let port = parsed.port().unwrap_or(21);
         let user = req.username.as_deref().unwrap_or_else(|| parsed.username());
         let pass = req.password.as_deref().unwrap_or_else(|| parsed.password().unwrap_or(""));
-        let path = parsed.path().trim_start_matches('/').to_string();
+        let decoded_path = crate::directory_browser::percent_decode_str(parsed.path());
+        let path = decoded_path.trim_start_matches('/').to_string();
+
+        let sock_addr = match format!("{}:{}", host, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
+            Some(a) => a,
+            None => {
+                let err_msg = format!("DNS resolution failed for {}:{}", host, port);
+                let _ = db.save_download_error(&dl_id, &err_msg);
+                emit_error_handle(&app_handle, &dl_id, &err_msg);
+                return;
+            }
+        };
 
         let auth_user = if user.is_empty() { "anonymous" } else { user };
         let auth_pass = if user.is_empty() { "anonymous@nova" } else { pass };
@@ -673,7 +849,10 @@ impl DownloadEngine {
         }
 
         if is_ftps {
-            let connector = match suppaftp::native_tls::TlsConnector::new() {
+            let connector = match suppaftp::native_tls::TlsConnector::builder()
+                .danger_accept_invalid_certs(true)
+                .build()
+            {
                 Ok(c) => suppaftp::NativeTlsConnector::from(c),
                 Err(e) => {
                     let err_msg = format!("TLS init failed: {}", e);
@@ -683,7 +862,7 @@ impl DownloadEngine {
                 }
             };
 
-            let stream = match suppaftp::NativeTlsFtpStream::connect((host, port)) {
+            let stream = match suppaftp::NativeTlsFtpStream::connect_timeout(sock_addr, Duration::from_secs(15)) {
                 Ok(s) => s,
                 Err(e) => {
                     let err_msg = format!("FTPS connection to {}:{} failed: {}", host, port, e);
@@ -705,7 +884,7 @@ impl DownloadEngine {
 
             ftp_transfer!(secure_stream);
         } else {
-            let mut plain_stream = match suppaftp::FtpStream::connect((host, port)) {
+            let mut plain_stream = match suppaftp::FtpStream::connect_timeout(sock_addr, Duration::from_secs(15)) {
                 Ok(s) => s,
                 Err(e) => {
                     let err_msg = format!("FTP connection to {}:{} failed: {}", host, port, e);
@@ -726,6 +905,7 @@ impl DownloadEngine {
         db: Arc<Database>,
         target_path: PathBuf,
         app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
+        _task_guard: ActiveTaskGuard,
     ) {
         let dl_id = req.id.clone();
         let expected_total_bytes = req.total_bytes;
@@ -754,9 +934,21 @@ impl DownloadEngine {
         let port = parsed.port().unwrap_or(22);
         let user = req.username.as_deref().unwrap_or_else(|| parsed.username());
         let pass = req.password.as_deref().unwrap_or_else(|| parsed.password().unwrap_or(""));
-        let path = parsed.path().trim_start_matches('/');
+        let decoded_path = crate::directory_browser::percent_decode_str(parsed.path());
+        let path_owned = decoded_path.trim_start_matches('/').to_string();
+        let path = path_owned.as_str();
 
-        let tcp = match std::net::TcpStream::connect((host, port)) {
+        let sock_addr = match format!("{}:{}", host, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
+            Some(a) => a,
+            None => {
+                let err_msg = format!("DNS resolution failed for {}:{}", host, port);
+                let _ = db.save_download_error(&dl_id, &err_msg);
+                emit_error_handle(&app_handle, &dl_id, &err_msg);
+                return;
+            }
+        };
+
+        let tcp = match std::net::TcpStream::connect_timeout(&sock_addr, Duration::from_secs(15)) {
             Ok(t) => t,
             Err(e) => {
                 let err_msg = format!("SFTP TCP connection to {}:{} failed: {}", host, port, e);
@@ -969,10 +1161,12 @@ impl DownloadEngine {
         }
 
         // Protocol dispatch: never route FTP, FTPS or SFTP through reqwest
-        let is_ftp = req.url.starts_with("ftp://");
-        let is_ftps = req.url.starts_with("ftps://");
-        let is_sftp = req.url.starts_with("sftp://");
-        let is_http = req.url.starts_with("http://") || req.url.starts_with("https://");
+        let mut req = req;
+        let lower_url = req.url.trim().to_ascii_lowercase();
+        let is_ftp = lower_url.starts_with("ftp://");
+        let is_ftps = lower_url.starts_with("ftps://");
+        let is_sftp = lower_url.starts_with("sftp://");
+        let is_http = lower_url.starts_with("http://") || lower_url.starts_with("https://");
 
         if !is_http && !is_ftp && !is_ftps && !is_sftp {
             let mut tasks = self.active_tasks.write();
@@ -980,28 +1174,37 @@ impl DownloadEngine {
             return Err(format!("Unsupported protocol in URL: {}", mask_credentials(&req.url)));
         }
 
+        req.url = crate::directory_browser::normalize_http_url(&req.url);
+
         if let Some(parent) = target_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("Directory creation failed: {}", e))?;
         }
 
+        let task_guard = ActiveTaskGuard {
+            id: req.id.clone(),
+            active_tasks: Arc::clone(&self.active_tasks),
+        };
+
         if is_ftp || is_ftps {
+            self.emit_status_changed(&req.id, "downloading");
             let cancel_rx = cancel_tx.subscribe();
             let target_path_clone = target_path.clone();
             let db_clone = Arc::clone(&self.db);
             let app_handle_clone = Arc::clone(&self.app_handle);
             tokio::task::spawn_blocking(move || {
-                Self::download_ftp(req, cancel_rx, db_clone, target_path_clone, is_ftps, app_handle_clone);
+                Self::download_ftp(req, cancel_rx, db_clone, target_path_clone, is_ftps, app_handle_clone, task_guard);
             });
             return Ok(());
         }
 
         if is_sftp {
+            self.emit_status_changed(&req.id, "downloading");
             let cancel_rx = cancel_tx.subscribe();
             let target_path_clone = target_path.clone();
             let db_clone = Arc::clone(&self.db);
             let app_handle_clone = Arc::clone(&self.app_handle);
             tokio::task::spawn_blocking(move || {
-                Self::download_sftp_blocking(req, cancel_rx, db_clone, target_path_clone, app_handle_clone);
+                Self::download_sftp_blocking(req, cancel_rx, db_clone, target_path_clone, app_handle_clone, task_guard);
             });
             return Ok(());
         }
@@ -1017,31 +1220,58 @@ impl DownloadEngine {
             );
         }
 
-        // Emit downloading status
+        // Emit downloading status immediately without blocking UI invoke thread
         self.emit_status_changed(&req.id, "downloading");
 
-        let client = self.client.clone();
+        let client = self.client_for_url(&req.url).clone();
         let db = Arc::clone(&self.db);
         let download_id = req.id.clone();
         let app_handle = Arc::clone(&self.app_handle);
 
-        // Pre-allocate destination file if total_bytes is known
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .open(&target_path)
-            .map_err(|e| format!("Failed to create destination file: {}", e))?;
+        let existing_record = self.db.get_download(&req.id).ok().flatten();
+        let existing_segments = self.db.get_segments(&req.id).unwrap_or_default();
 
-        if req.total_bytes > 0 {
-            let _ = file.set_len(req.total_bytes);
-        }
-        drop(file);
+        // Ensure download record exists in SQLite while preserving existing category/protocol if queued/paused
+        let initial_record = DownloadRecord {
+            id: req.id.clone(),
+            url: mask_credentials(&req.url),
+            filename: target_path.file_name().unwrap_or_default().to_string_lossy().to_string(),
+            directory: target_path.parent().unwrap_or(Path::new("")).to_string_lossy().to_string(),
+            total_bytes: req.total_bytes,
+            downloaded_bytes: existing_record.as_ref().map(|r| r.downloaded_bytes).unwrap_or(0),
+            status: "downloading".to_string(),
+            category: existing_record.as_ref().map(|r| r.category.clone()).unwrap_or_else(|| "documents".to_string()),
+            protocol: existing_record.as_ref().map(|r| r.protocol.clone()).unwrap_or_else(|| {
+                if lower_url.starts_with("https://") { "https".to_string() } else { "http".to_string() }
+            }),
+            supports_range: existing_record.as_ref().map(|r| r.supports_range).unwrap_or(true),
+            etag: existing_record.as_ref().and_then(|r| r.etag.clone()),
+            mime_type: existing_record.as_ref().and_then(|r| r.mime_type.clone()),
+            date_added: existing_record.as_ref().map(|r| r.date_added).unwrap_or_else(|| chrono::Utc::now().timestamp_millis()),
+            date_finished: None,
+            sha256_expected: req.expected_sha256.clone(),
+            sha256_calculated: None,
+            segments_count: req.segments_count.max(1),
+            priority: existing_record.as_ref().map(|r| r.priority.clone()).unwrap_or_else(|| "normal".to_string()),
+            error_message: None,
+        };
+        let _ = db.insert_download(&initial_record);
 
-        // 1. Probe Range support BEFORE spawning parallel workers to ensure no multiple workers write during evaluation
-        let mut confirmed_range_support = false;
-        let mut probe_etag: Option<String> = None;
+        let expected_sha256 = req.expected_sha256.clone();
+        let coord_target_path = target_path.clone();
+        let coord_db = Arc::clone(&db);
+        let coord_dl_id = download_id.clone();
+        let coord_app_handle = Arc::clone(&app_handle);
 
-        if req.segments_count > 1 && req.total_bytes > 0 {
+        // Spawn coordinator task immediately so network probe, disk pre-allocation & workers never block UI thread
+        tokio::spawn(async move {
+            let _task_guard = task_guard;
+
+            let mut expected_total_bytes = req.total_bytes;
+            let mut confirmed_range_support = false;
+            let mut probe_etag: Option<String> = None;
+
+            // Lightweight HTTP Range/HEAD probe (especially when resuming multi-seg or when total_bytes == 0)
             let mut probe_builder = client.get(&req.url).header(RANGE, "bytes=0-0");
             if let Some(ref headers) = req.headers {
                 for (k, v) in headers {
@@ -1055,79 +1285,109 @@ impl DownloadEngine {
             if let Some(ref cookies) = req.cookies {
                 probe_builder = probe_builder.header("Cookie", cookies);
             }
+
             if let Ok(probe_res) = probe_builder.send().await {
                 if let Some(etag_hdr) = probe_res.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()) {
                     probe_etag = Some(etag_hdr.to_string());
                 }
                 if probe_res.status().as_u16() == 206 {
                     if let Some(cr) = probe_res.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
-                        // Validate format: bytes 0-0/total
                         if cr.starts_with("bytes 0-0/") {
                             confirmed_range_support = true;
+                            if expected_total_bytes == 0 {
+                                if let Some(slash_idx) = cr.rfind('/') {
+                                    let total_str = cr[slash_idx + 1..].trim();
+                                    if total_str != "*" {
+                                        expected_total_bytes = total_str.parse::<u64>().unwrap_or(0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if probe_res.status().is_success() && expected_total_bytes == 0 {
+                    if let Some(len) = probe_res.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+                        expected_total_bytes = len.parse::<u64>().unwrap_or(0);
+                    }
+                }
+            } else if expected_total_bytes == 0 {
+                if let Ok(head_res) = client.head(&req.url).send().await {
+                    if let Some(len) = head_res.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+                        expected_total_bytes = len.parse::<u64>().unwrap_or(0);
+                    }
+                    if head_res.headers().get(ACCEPT_RANGES).and_then(|v| v.to_str().ok()).map(|v| v.eq_ignore_ascii_case("bytes")).unwrap_or(false) {
+                        confirmed_range_support = true;
+                    }
+                }
+            }
+
+            // If we're restarting after an ETag mismatch, discard stale file
+            let mut restart_clean = false;
+            if let Some(ref prev) = existing_record {
+                if prev.downloaded_bytes > 0 && coord_target_path.exists() {
+                    if let (Some(ref prev_etag), Some(ref curr_etag)) = (&prev.etag, &probe_etag) {
+                        if prev_etag != curr_etag {
+                            restart_clean = true;
                         }
                     }
                 }
             }
-        }
 
-        // Check for resume capability and verify ETag integrity if resuming
-        let existing_record = self.db.get_download(&req.id).ok().flatten();
-        let existing_segments = self.db.get_segments(&req.id).unwrap_or_default();
-        let mut restart_clean = false;
+            if restart_clean {
+                let _ = tokio::fs::remove_file(&coord_target_path).await;
+                let _ = coord_db.save_download_checkpoint(&coord_dl_id, 0, "downloading");
+            }
 
-        if let Some(ref prev) = existing_record {
-            if prev.downloaded_bytes > 0 && target_path.exists() {
-                // If previous ETag exists and server returned a different ETag, restart clean
-                if let (Some(ref prev_etag), Some(ref curr_etag)) = (&prev.etag, &probe_etag) {
-                    if prev_etag != curr_etag {
-                        restart_clean = true;
+            let segments_count = if confirmed_range_support && expected_total_bytes > 0 && req.segments_count > 1 {
+                req.segments_count
+            } else {
+                1
+            };
+
+            let _ = coord_db.update_download_metadata(
+                &coord_dl_id,
+                None,
+                if expected_total_bytes > 0 { Some(expected_total_bytes) } else { None },
+                Some(confirmed_range_support),
+                None,
+                probe_etag.as_deref(),
+            );
+
+            // Create / size destination file on blocking pool so Tokio workers never stall on NTFS allocation
+            let alloc_path = coord_target_path.clone();
+            let alloc_result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let file = OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .open(&alloc_path)
+                    .map_err(|e| format!("Failed to create destination file: {}", e))?;
+                if expected_total_bytes > 0 {
+                    let current_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                    if current_len != expected_total_bytes {
+                        let _ = file.set_len(expected_total_bytes);
                     }
                 }
+                Ok(())
+            })
+            .await
+            .map_err(|e| format!("File creation task error: {}", e))
+            .and_then(|r| r);
+
+            if let Err(err_msg) = alloc_result {
+                let _ = coord_db.save_download_error(&coord_dl_id, &err_msg);
+                emit_error_handle(&coord_app_handle, &coord_dl_id, &err_msg);
+                return;
             }
-        }
 
-        if restart_clean {
-            let _ = std::fs::remove_file(&target_path);
-            let _ = self.db.save_download_checkpoint(&req.id, 0, "downloading");
-        }
+            let chunk_size = if expected_total_bytes > 0 && segments_count > 1 {
+                expected_total_bytes / (segments_count as u64)
+            } else {
+                0
+            };
 
-        // If range probe failed or size is unknown, safely fall back to single-stream download
-        let segments_count = if confirmed_range_support { req.segments_count } else { 1 };
-        let chunk_size = if req.total_bytes > 0 && segments_count > 1 { req.total_bytes / (segments_count as u64) } else { 0 };
+            let mut seg_ranges: Vec<(u64, u64)> = Vec::with_capacity(segments_count);
+            let mut seg_counters: Vec<Arc<AtomicU64>> = Vec::with_capacity(segments_count);
+            let mut seg_finished_flags: Vec<Arc<std::sync::atomic::AtomicBool>> = Vec::with_capacity(segments_count);
 
-        // Save download record in SQLite
-        let record = DownloadRecord {
-            id: req.id.clone(),
-            url: mask_credentials(&req.url),
-            filename: target_path.file_name().unwrap_or_default().to_string_lossy().to_string(),
-            directory: target_path.parent().unwrap_or(Path::new("")).to_string_lossy().to_string(),
-            total_bytes: req.total_bytes,
-            downloaded_bytes: if restart_clean { 0 } else { existing_record.as_ref().map(|r| r.downloaded_bytes).unwrap_or(0) },
-            status: "downloading".to_string(),
-            category: "downloads".to_string(),
-            protocol: if req.url.starts_with("ftp") { "ftp".to_string() } else if req.url.starts_with("sftp") { "sftp".to_string() } else { "http".to_string() },
-            supports_range: confirmed_range_support,
-            etag: probe_etag.or_else(|| existing_record.as_ref().and_then(|r| r.etag.clone())),
-            mime_type: None,
-            date_added: chrono::Utc::now().timestamp_millis(),
-            date_finished: None,
-            sha256_expected: req.expected_sha256.clone(),
-            sha256_calculated: None,
-            segments_count,
-            priority: "normal".to_string(),
-            error_message: None,
-        };
-        let _ = db.insert_download(&record);
-
-        let expected_sha256 = req.expected_sha256.clone();
-        let expected_total_bytes = req.total_bytes;
-        let coord_target_path = target_path.clone();
-        let coord_db = Arc::clone(&db);
-        let coord_dl_id = download_id.clone();
-        let coord_app_handle = Arc::clone(&app_handle);
-
-        // Spawn coordinator task to manage and coordinate all segment workers
-        tokio::spawn(async move {
             let mut join_set = tokio::task::JoinSet::new();
 
             for seg_idx in 0..segments_count {
@@ -1140,8 +1400,7 @@ impl DownloadEngine {
                     ((seg_idx + 1) as u64 * chunk_size).saturating_sub(1)
                 };
 
-                // Check for existing segment progress for resume
-                let seg_prev_downloaded = if !restart_clean {
+                let seg_prev_downloaded = if !restart_clean && (confirmed_range_support || segments_count == 1) {
                     existing_segments.iter()
                         .find(|s| s.segment_index == seg_idx)
                         .map(|s| s.downloaded_bytes)
@@ -1156,15 +1415,24 @@ impl DownloadEngine {
                     0
                 };
 
-                // If segment already finished, skip downloading it again
+                let counter = Arc::new(AtomicU64::new(seg_prev_downloaded));
+                let finished_flag = Arc::new(std::sync::atomic::AtomicBool::new(seg_expected > 0 && seg_prev_downloaded >= seg_expected));
+                seg_ranges.push((seg_base_start, end));
+                seg_counters.push(Arc::clone(&counter));
+                seg_finished_flags.push(Arc::clone(&finished_flag));
+
                 if seg_expected > 0 && seg_prev_downloaded >= seg_expected {
-                    join_set.spawn(async move {
-                        Ok(seg_prev_downloaded)
-                    });
+                    join_set.spawn(async move { Ok(seg_prev_downloaded) });
                     continue;
                 }
 
-                let start = seg_base_start + seg_prev_downloaded;
+                // If server does not support Range, single stream always starts from 0
+                let effective_prev = if confirmed_range_support { seg_prev_downloaded } else { 0 };
+                if !confirmed_range_support {
+                    counter.store(0, Ordering::Relaxed);
+                }
+
+                let start = seg_base_start + effective_prev;
                 let seg_client = client.clone();
                 let seg_url = req.url.clone();
                 let seg_file_path = coord_target_path.clone();
@@ -1174,11 +1442,13 @@ impl DownloadEngine {
                 let custom_headers = req.headers.clone();
                 let custom_cookies = req.cookies.clone();
                 let is_segmented = segments_count > 1;
+                let counter_clone = Arc::clone(&counter);
+                let finished_clone = Arc::clone(&finished_flag);
 
                 join_set.spawn(async move {
                     let mut req_builder = seg_client.get(&seg_url);
 
-                    let requested_range = is_segmented || (start > 0);
+                    let requested_range = is_segmented || (start > 0 && confirmed_range_support);
                     if requested_range {
                         let range_header = format!("bytes={}-{}", start, end);
                         req_builder = req_builder.header(RANGE, range_header);
@@ -1202,15 +1472,17 @@ impl DownloadEngine {
                         .map_err(|e| format!("Worker {} request error: {}", seg_idx, e))?;
 
                     let status = response.status();
-
-                    // If range was requested, status MUST be 206 Partial Content
-                    if requested_range && status.as_u16() != 206 {
+                    if requested_range && is_segmented && status.as_u16() != 206 {
                         return Err(format!("Worker {} expected HTTP 206, got {}", seg_idx, status));
-                    } else if !requested_range && !status.is_success() {
+                    } else if !status.is_success() {
                         return Err(format!("Worker {} HTTP error {}", seg_idx, status));
                     }
 
-                    // Strict Content-Range validation when 206 Partial Content is returned
+                    // If single-stream resume requested range and server fell back to 200 OK, reset offset to 0
+                    let mut current_offset = if requested_range && status.as_u16() != 206 { 0 } else { start };
+                    let mut seg_downloaded = if current_offset == 0 { 0 } else { effective_prev };
+                    counter_clone.store(seg_downloaded, Ordering::Relaxed);
+
                     if requested_range && status.as_u16() == 206 {
                         let cr = response.headers().get(CONTENT_RANGE)
                             .and_then(|v| v.to_str().ok())
@@ -1222,81 +1494,135 @@ impl DownloadEngine {
                         }
                     }
 
+                    let mut write_file = tokio::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&seg_file_path)
+                        .await
+                        .map_err(|e| format!("Worker {} file open error: {}", seg_idx, e))?;
+
+                    write_file.seek(SeekFrom::Start(current_offset))
+                        .await
+                        .map_err(|e| format!("Worker {} seek error: {}", seg_idx, e))?;
+
+                    let mut writer = BufWriter::with_capacity(256 * 1024, write_file);
                     let mut stream = response.bytes_stream();
-                    let mut current_offset = start;
-                    let mut seg_downloaded = seg_prev_downloaded;
-                    let expected_bytes = if requested_range { end - seg_base_start + 1 } else { expected_total_bytes };
+                    let expected_bytes = if is_segmented { end - seg_base_start + 1 } else { expected_total_bytes };
 
                     while let Some(chunk_result) = stream.next().await {
                         if seg_cancel.try_recv().is_ok() {
+                            let _ = writer.flush().await;
                             let _ = seg_db.save_segment_checkpoint(&dl_id, seg_idx, seg_downloaded, false);
-                            return Err(format!("Worker {} cancelled", seg_idx));
+                            return Err(format!("Worker {} paused", seg_idx));
                         }
 
                         let bytes = chunk_result.map_err(|e| format!("Worker {} stream error: {}", seg_idx, e))?;
                         crate::net_config::throttle(bytes.len()).await;
 
-                        let bytes_to_write = if requested_range && (seg_downloaded + bytes.len() as u64 > expected_bytes) {
+                        let bytes_to_write = if is_segmented && (seg_downloaded + bytes.len() as u64 > expected_bytes) {
                             (expected_bytes.saturating_sub(seg_downloaded)) as usize
                         } else {
                             bytes.len()
                         };
 
                         if bytes_to_write > 0 {
-                            let mut write_file = OpenOptions::new().write(true).open(&seg_file_path)
-                                .map_err(|e| format!("Worker {} write error: {}", seg_idx, e))?;
-                            write_file.seek(SeekFrom::Start(current_offset))
-                                .map_err(|e| format!("Worker {} seek error: {}", seg_idx, e))?;
-                            write_file.write_all(&bytes[..bytes_to_write])
+                            writer.write_all(&bytes[..bytes_to_write])
+                                .await
                                 .map_err(|e| format!("Worker {} write error: {}", seg_idx, e))?;
 
                             current_offset += bytes_to_write as u64;
                             seg_downloaded += bytes_to_write as u64;
+                            counter_clone.store(seg_downloaded, Ordering::Relaxed);
                         }
 
-                        if requested_range && seg_downloaded >= expected_bytes {
+                        if is_segmented && expected_bytes > 0 && seg_downloaded >= expected_bytes {
                             break;
                         }
                     }
 
-                    // Detect premature disconnects or incomplete transfers
+                    writer.flush().await.map_err(|e| format!("Worker {} flush error: {}", seg_idx, e))?;
+
                     if expected_bytes > 0 && seg_downloaded < expected_bytes {
                         let _ = seg_db.save_segment_checkpoint(&dl_id, seg_idx, seg_downloaded, false);
                         return Err(format!("Worker {} received fewer bytes than expected: {}/{}", seg_idx, seg_downloaded, expected_bytes));
                     }
 
+                    finished_clone.store(true, Ordering::Relaxed);
                     let _ = seg_db.save_segment_checkpoint(&dl_id, seg_idx, seg_downloaded, true);
                     Ok(seg_downloaded)
                 });
             }
 
-            // Coordinate worker tasks
+            // Coordinate worker tasks AND emit live 250ms progress updates
             let mut all_succeeded = true;
             let mut total_downloaded = 0u64;
             let mut first_error: Option<String> = None;
+            let mut tick = tokio::time::interval(Duration::from_millis(250));
+            let mut last_tick_time = tokio::time::Instant::now();
+            let mut last_tick_bytes: u64 = seg_counters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
+            let mut tick_count: u64 = 0;
 
-            while let Some(res) = join_set.join_next().await {
-                match res {
-                    Ok(Ok(bytes)) => {
-                        total_downloaded += bytes;
-                    }
-                    Ok(Err(err)) => {
-                        all_succeeded = false;
-                        if first_error.is_none() {
-                            first_error = Some(err);
+            loop {
+                tokio::select! {
+                    maybe_res = join_set.join_next() => {
+                        match maybe_res {
+                            Some(Ok(Ok(bytes))) => {
+                                total_downloaded += bytes;
+                            }
+                            Some(Ok(Err(err))) => {
+                                all_succeeded = false;
+                                if first_error.is_none() {
+                                    first_error = Some(err);
+                                }
+                            }
+                            Some(Err(join_err)) => {
+                                all_succeeded = false;
+                                if first_error.is_none() {
+                                    first_error = Some(format!("Worker joined with panic: {}", join_err));
+                                }
+                            }
+                            None => break,
                         }
                     }
-                    Err(join_err) => {
-                        all_succeeded = false;
-                        if first_error.is_none() {
-                            first_error = Some(format!("Worker joined with panic: {}", join_err));
+                    _ = tick.tick() => {
+                        let now = tokio::time::Instant::now();
+                        let elapsed = now.duration_since(last_tick_time).as_secs_f64().max(0.001);
+                        let current_total: u64 = seg_counters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
+                        let delta = current_total.saturating_sub(last_tick_bytes);
+                        let speed = (delta as f64 / elapsed) as u64;
+                        last_tick_time = now;
+                        last_tick_bytes = current_total;
+                        tick_count += 1;
+
+                        let segs: Vec<SegmentProgress> = seg_counters.iter().enumerate().map(|(i, c)| {
+                            let (s_start, s_end) = seg_ranges[i];
+                            let d = c.load(Ordering::Relaxed);
+                            let fin = seg_finished_flags[i].load(Ordering::Relaxed);
+                            SegmentProgress {
+                                id: i + 1,
+                                start_byte: s_start,
+                                end_byte: s_end,
+                                downloaded_bytes: d,
+                                speed_bytes_sec: if fin { 0 } else { speed / (segments_count as u64).max(1) },
+                                is_finished: fin,
+                            }
+                        }).collect();
+
+                        emit_progress_handle(&coord_app_handle, &DownloadProgressPayload {
+                            id: coord_dl_id.clone(),
+                            downloaded_bytes: current_total,
+                            total_bytes: expected_total_bytes.max(current_total),
+                            speed_bytes_sec: speed,
+                            segments: segs,
+                        });
+
+                        if tick_count % 4 == 0 && current_total > 0 {
+                            let _ = coord_db.save_download_checkpoint(&coord_dl_id, current_total, "downloading");
                         }
                     }
                 }
             }
 
             if all_succeeded {
-                // Ensure all expected bytes were written
                 if expected_total_bytes > 0 && total_downloaded < expected_total_bytes {
                     let err_msg = format!("Incomplete transfer: downloaded {} of {} bytes", total_downloaded, expected_total_bytes);
                     let _ = coord_db.save_download_error(&coord_dl_id, &err_msg);
@@ -1304,20 +1630,32 @@ impl DownloadEngine {
                     return;
                 }
 
+                // If size was unknown (e.g. chunked BDIX stream), record real final byte count
+                if expected_total_bytes == 0 && total_downloaded > 0 {
+                    let _ = coord_db.update_download_metadata(&coord_dl_id, None, Some(total_downloaded), None, None, None);
+                }
+
                 // Verify SHA-256 hash if expected
                 let mut sha_ok = true;
                 if let Some(ref expected) = expected_sha256 {
-                    if let Ok(mut f) = std::fs::File::open(&coord_target_path) {
+                    let hash_path = coord_target_path.clone();
+                    let expected_clone = expected.clone();
+                    let hash_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                        let mut f = std::fs::File::open(&hash_path).map_err(|e| e.to_string())?;
                         let mut hasher = Sha256::new();
                         let mut buf = vec![0u8; 65536];
                         while let Ok(n) = f.read(&mut buf) {
                             if n == 0 { break; }
                             hasher.update(&buf[..n]);
                         }
-                        let calculated = format!("{:x}", hasher.finalize());
-                        if !calculated.eq_ignore_ascii_case(expected) {
+                        Ok(format!("{:x}", hasher.finalize()))
+                    })
+                    .await;
+
+                    if let Ok(Ok(calculated)) = hash_res {
+                        if !calculated.eq_ignore_ascii_case(&expected_clone) {
                             sha_ok = false;
-                            let err_msg = format!("SHA-256 mismatch (expected {}, calculated {})", expected, calculated);
+                            let err_msg = format!("SHA-256 mismatch (expected {}, calculated {})", expected_clone, calculated);
                             let _ = coord_db.save_download_error(&coord_dl_id, &err_msg);
                             emit_error_handle(&coord_app_handle, &coord_dl_id, &err_msg);
                             return;
@@ -1325,7 +1663,6 @@ impl DownloadEngine {
                     }
                 }
 
-                // Completion is reported ONLY after all expected bytes have been written and verified
                 let _ = coord_db.save_download_checkpoint(&coord_dl_id, total_downloaded, "completed");
                 emit_completed_handle(&coord_app_handle, &DownloadCompletedPayload {
                     id: coord_dl_id.clone(),
@@ -1335,9 +1672,18 @@ impl DownloadEngine {
                 });
                 emit_status_handle(&coord_app_handle, &coord_dl_id, "completed");
             } else {
-                let err_msg = first_error.unwrap_or_else(|| "Download failed".to_string());
-                let _ = coord_db.save_download_error(&coord_dl_id, &err_msg);
-                emit_error_handle(&coord_app_handle, &coord_dl_id, &err_msg);
+                // Only record error if status wasn't already switched to paused/failed by user cancel
+                let current_status = coord_db.get_download(&coord_dl_id).ok().flatten().map(|r| r.status);
+                if matches!(current_status.as_deref(), Some("paused") | Some("failed")) {
+                    let current_total: u64 = seg_counters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
+                    if current_total > 0 {
+                        let _ = coord_db.save_download_checkpoint(&coord_dl_id, current_total, current_status.as_deref().unwrap_or("paused"));
+                    }
+                } else {
+                    let err_msg = first_error.unwrap_or_else(|| "Download failed".to_string());
+                    let _ = coord_db.save_download_error(&coord_dl_id, &err_msg);
+                    emit_error_handle(&coord_app_handle, &coord_dl_id, &err_msg);
+                }
             }
         });
 
@@ -1532,13 +1878,15 @@ pub fn extract_filename(url: &str, disposition: Option<&str>) -> String {
             if let Some(utf_start) = rest.find("UTF-8''") {
                 let name = &rest[utf_start + 7..];
                 let end = name.find(';').unwrap_or(name.len());
-                return name[..end].trim_matches('"').trim().to_string();
+                let decoded = crate::directory_browser::percent_decode_str(name[..end].trim_matches('"').trim());
+                return sanitize_browser_filename(&decoded);
             }
         }
         if let Some(start) = disp.find("filename=") {
             let rest = &disp[start + 9..];
             let end = rest.find(';').unwrap_or(rest.len());
-            return rest[..end].trim_matches('"').trim().to_string();
+            let decoded = crate::directory_browser::percent_decode_str(rest[..end].trim_matches('"').trim());
+            return sanitize_browser_filename(&decoded);
         }
     }
 
@@ -1550,7 +1898,8 @@ pub fn extract_filename_from_url(url: &str) -> String {
         if let Some(segments) = parsed.path_segments() {
             if let Some(last) = segments.last() {
                 if !last.is_empty() && last.contains('.') {
-                    return last.to_string();
+                    let decoded = crate::directory_browser::percent_decode_str(last);
+                    return sanitize_browser_filename(&decoded);
                 }
             }
         }

@@ -20,11 +20,11 @@
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
-        "transparent": true
+        "transparent": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' 'unsafe-inline' data: blob: https:;"
+      "csp": "default-src 'self' 'unsafe-inline' data: blob: https: http:;"
     }
   },
   "bundle": {

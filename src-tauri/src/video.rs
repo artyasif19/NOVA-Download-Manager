@@ -20,9 +20,15 @@ pub struct VideoRequest {
     pub id: String,
     pub url: String,
     pub directory: String,
-    /// best | 1080 | 720 | 480 | audio
+    /// best | 1080 | 720 | 480 | audio | fmt:<id>
     #[serde(default)]
     pub quality: Option<String>,
+    /// Optional browser name for yt-dlp --cookies-from-browser (e.g. "firefox", "edge", "chrome", "brave")
+    #[serde(default, alias = "cookiesBrowser")]
+    pub cookies_browser: Option<String>,
+    /// Optional raw Cookie header for authenticated sites (Instagram, Threads, X.com, Facebook, etc.)
+    #[serde(default)]
+    pub cookies: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +109,8 @@ impl VideoManager {
                 url: url.to_string(),
                 directory: String::new(),
                 quality: Some(q.to_string()),
+                cookies_browser: None,
+                cookies: None,
             },
         )
     }
@@ -118,6 +126,8 @@ impl VideoManager {
             return Err("Please enter a full link starting with http:// or https://".to_string());
         }
         let quality = req.quality.clone().unwrap_or_else(|| "best".to_string());
+        let cookies_browser = req.cookies_browser.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "none").map(String::from);
+        let cookies = req.cookies.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
         let directory = if req.directory.trim().is_empty() {
             default_directory()
         } else {
@@ -147,7 +157,20 @@ impl VideoManager {
             error_message: None,
         };
         self.db.insert_download(&rec).map_err(|e| e.to_string())?;
-        self.spawn_job(app, req.id.clone(), url, directory, quality);
+        if cookies_browser.is_some() || cookies.is_some() {
+            let mut hdrs = HashMap::new();
+            if let Some(ref b) = cookies_browser {
+                hdrs.insert("__cookies_browser".to_string(), b.clone());
+            }
+            let _ = self.db.save_secure_credentials(
+                &req.id,
+                None,
+                None,
+                if hdrs.is_empty() { None } else { Some(&hdrs) },
+                cookies.as_deref(),
+            );
+        }
+        self.spawn_job(app, req.id.clone(), url, directory, quality, cookies_browser, cookies);
         Ok(req.id)
     }
 
@@ -161,9 +184,16 @@ impl VideoManager {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Download not found".to_string())?;
         let quality = rec.mime_type.clone().unwrap_or_else(|| "best".to_string());
+        let (cookies_browser, cookies) = match self.db.get_secure_credentials(id) {
+            Ok(Some(c)) => (
+                c.headers.and_then(|h| h.get("__cookies_browser").cloned()),
+                c.cookies,
+            ),
+            _ => (None, None),
+        };
         let _ = self.db.update_download_status(id, "downloading");
         emit_status(&app, id, "downloading");
-        self.spawn_job(app, id.to_string(), rec.url, rec.directory, quality);
+        self.spawn_job(app, id.to_string(), rec.url, rec.directory, quality, cookies_browser, cookies);
         Ok(())
     }
 
@@ -181,20 +211,29 @@ impl VideoManager {
         }
     }
 
-    fn spawn_job(&self, app: AppHandle, id: String, url: String, directory: String, quality: String) {
+    fn spawn_job(
+        &self,
+        app: AppHandle,
+        id: String,
+        url: String,
+        directory: String,
+        quality: String,
+        cookies_browser: Option<String>,
+        cookies: Option<String>,
+    ) {
         let (kill_tx, kill_rx) = oneshot::channel::<&'static str>();
         self.jobs.lock().unwrap().insert(id.clone(), kill_tx);
 
         let db = self.db.clone();
         let jobs = self.jobs.clone();
         tauri::async_runtime::spawn(async move {
-            run_job(app, db, id.clone(), url, directory, quality, kill_rx).await;
+            run_job(app, db, id.clone(), url, directory, quality, cookies_browser, cookies, kill_rx).await;
             jobs.lock().unwrap().remove(&id);
         });
     }
 }
 
-/// True for pages of well-known video sites (these are web pages, not direct files).
+/// True for pages of well-known video & social sites supported by yt-dlp (1,800+ extractors).
 pub fn is_video_page_url(url: &str) -> bool {
     let rest = match url.split_once("://") {
         Some((_, r)) => r,
@@ -203,10 +242,21 @@ pub fn is_video_page_url(url: &str) -> bool {
     let host_port = rest.split(|c| c == '/' || c == '?' || c == '#').next().unwrap_or("");
     let host_port = host_port.rsplit('@').next().unwrap_or("");
     let host = host_port.split(':').next().unwrap_or("").to_lowercase();
-    const SITES: [&str; 14] = [
-        "youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com", "dailymotion.com",
-        "twitch.tv", "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
-        "twitter.com", "x.com", "reddit.com", "soundcloud.com",
+    const SITES: [&str; 60] = [
+        "youtube.com", "youtu.be", "youtube-nocookie.com", "music.youtube.com",
+        "vimeo.com", "player.vimeo.com", "dailymotion.com", "dai.ly",
+        "twitch.tv", "clips.twitch.tv", "tiktok.com", "vm.tiktok.com",
+        "instagram.com", "instagr.am", "threads.net", "threads.com",
+        "facebook.com", "fb.watch", "fb.com", "m.facebook.com",
+        "twitter.com", "x.com", "mobile.twitter.com", "t.co",
+        "reddit.com", "v.redd.it", "redd.it", "soundcloud.com", "on.soundcloud.com",
+        "bilibili.com", "b23.tv", "rumble.com", "kick.com",
+        "pinterest.com", "pin.it", "streamable.com", "vk.com", "vkvideo.ru",
+        "ok.ru", "rutube.ru", "linkedin.com", "tumblr.com", "bsky.app",
+        "snapchat.com", "odysee.com", "bitchute.com", "nicovideo.jp", "bandcamp.com",
+        "mixcloud.com", "ted.com", "archive.org", "imdb.com", "imgur.com",
+        "9gag.com", "coub.com", "douyin.com", "xiaohongshu.com", "weibo.com",
+        "crunchyroll.com", "loom.com",
     ];
     SITES.iter().any(|d| host == *d || host.ends_with(&format!(".{}", d)))
 }
@@ -282,6 +332,8 @@ async fn run_job(
     url: String,
     directory: String,
     quality: String,
+    cookies_browser: Option<String>,
+    cookies: Option<String>,
     mut kill_rx: oneshot::Receiver<&'static str>,
 ) {
     let fail = |msg: String| {
@@ -308,6 +360,7 @@ async fn run_job(
         .arg("--encoding")
         .arg("utf-8")
         .arg("--no-playlist")
+        .arg("--no-check-certificates")
         .arg("--newline")
         .arg("--no-colors")
         .arg("--no-mtime")
@@ -319,12 +372,25 @@ async fn run_job(
         .arg("--retries")
         .arg("10")
         .arg("--continue")
+        .arg("--user-agent")
+        .arg("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
         .arg("-P")
         .arg(&directory)
         .arg("-o")
         .arg("%(title)s.%(ext)s")
         .arg("--progress-template")
         .arg("download:NOVA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.title)s");
+
+    if let Some(ref browser) = cookies_browser {
+        if !browser.is_empty() && browser != "none" {
+            cmd.arg("--cookies-from-browser").arg(browser);
+        }
+    }
+    if let Some(ref ck) = cookies {
+        if !ck.trim().is_empty() {
+            cmd.arg("--add-header").arg(format!("Cookie: {}", ck.trim()));
+        }
+    }
 
     if let Some(proxy) = crate::net_config::current_proxy() {
         cmd.arg("--proxy").arg(proxy);
@@ -568,8 +634,11 @@ async fn run_job(
             .find(|l| l.starts_with("ERROR"))
             .cloned()
             .unwrap_or_else(|| lines.last().cloned().unwrap_or_else(|| "The video downloader stopped unexpectedly.".to_string()));
-        if msg.to_lowercase().contains("not a bot") || msg.to_lowercase().contains("sign in to confirm") {
-            msg.push_str(" (YouTube is asking for a sign-in check for this video. Try again later or try a different video.)");
+        let low = msg.to_lowercase();
+        if low.contains("not a bot") || low.contains("sign in to confirm") {
+            msg.push_str(" (Select a browser in Cookies From Browser — e.g. Firefox or Edge — or try Settings -> Check for Updates to update yt-dlp.)");
+        } else if low.contains("login") || low.contains("cookies") || low.contains("rate-limit") || low.contains("empty media response") {
+            msg.push_str(" (Hint: Instagram, Threads, Facebook or X posts often need browser cookies. Choose Firefox/Edge in Media Grabber -> Cookies From Browser, or paste a Cookie header under Advanced Options.)");
         }
         fail(msg);
     }
@@ -627,12 +696,26 @@ fn short_codec(vcodec: &str) -> String {
 
 /// Lists every resolution a video offers (lowest to highest), with fps / HDR / size.
 #[tauri::command]
-pub async fn probe_video(app: AppHandle, url: String) -> Result<VideoInfo, String> {
-    probe_video_inner(&app, url).await
+pub async fn probe_video(
+    app: AppHandle,
+    url: String,
+    cookies_browser: Option<String>,
+    cookies: Option<String>,
+) -> Result<VideoInfo, String> {
+    probe_video_with_options(&app, url, cookies_browser, cookies).await
 }
 
 /// Same as `probe_video`, usable from the local browser-extension service too.
 pub async fn probe_video_inner(app: &AppHandle, url: String) -> Result<VideoInfo, String> {
+    probe_video_with_options(app, url, None, None).await
+}
+
+pub async fn probe_video_with_options(
+    app: &AppHandle,
+    url: String,
+    cookies_browser: Option<String>,
+    cookies: Option<String>,
+) -> Result<VideoInfo, String> {
     let url = url.trim().to_string();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("Please enter a full link starting with http:// or https://".to_string());
@@ -648,10 +731,26 @@ pub async fn probe_video_inner(app: &AppHandle, url: String) -> Result<VideoInfo
         .arg("--encoding")
         .arg("utf-8")
         .arg("--no-playlist")
+        .arg("--no-check-certificates")
         .arg("--no-warnings")
         .arg("--skip-download")
-        .arg("-J")
-        .arg(&url)
+        .arg("--user-agent")
+        .arg("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+        .arg("-J");
+
+    if let Some(ref browser) = cookies_browser {
+        let b = browser.trim();
+        if !b.is_empty() && b != "none" {
+            cmd.arg("--cookies-from-browser").arg(b);
+        }
+    }
+    if let Some(ref ck) = cookies {
+        if !ck.trim().is_empty() {
+            cmd.arg("--add-header").arg(format!("Cookie: {}", ck.trim()));
+        }
+    }
+
+    cmd.arg(&url)
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -670,12 +769,16 @@ pub async fn probe_video_inner(app: &AppHandle, url: String) -> Result<VideoInfo
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        let msg = err
+        let mut msg = err
             .lines()
             .rev()
             .find(|l| l.starts_with("ERROR"))
             .map(|l| l.to_string())
             .unwrap_or_else(|| "This link could not be read as a video.".to_string());
+        let low = msg.to_lowercase();
+        if low.contains("login") || low.contains("cookies") || low.contains("rate-limit") || low.contains("sign in") {
+            msg.push_str(" (Tip: Select Firefox/Edge in Cookies From Browser or paste a Cookie header in Advanced Options.)");
+        }
         return Err(msg);
     }
 

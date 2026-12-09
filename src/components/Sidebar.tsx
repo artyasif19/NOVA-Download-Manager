@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   DownloadCloud, 
   ArrowDownCircle, 
@@ -25,6 +25,8 @@ import {
   User
 } from 'lucide-react';
 import { CategoryType, CustomCategory, DownloadItem } from '../types/download';
+import { getDiskFreeSpace } from '../services/tauriBridge';
+import { formatBytes } from '../utils/formatters';
 
 interface SidebarProps {
   selectedCategory: CategoryType;
@@ -43,6 +45,7 @@ interface SidebarProps {
   };
   onOpenBrowserHub: () => void;
   onOpenAbout?: () => void;
+  defaultFolder?: string;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -57,11 +60,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
   accentClasses,
   onOpenBrowserHub,
   onOpenAbout,
+  defaultFolder,
 }) => {
   const [showAddCustomModal, setShowAddCustomModal] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatExts, setNewCatExts] = useState('');
   const [newCatFolder, setNewCatFolder] = useState('');
+  const [freeBytes, setFreeBytes] = useState<number | null>(null);
+
+  useEffect(() => {
+    let stop = false;
+    const target = defaultFolder || 'C:\\';
+    getDiskFreeSpace(target).then((b) => {
+      if (!stop) setFreeBytes(b);
+    });
+    const t = setInterval(() => {
+      getDiskFreeSpace(target).then((b) => {
+        if (!stop) setFreeBytes(b);
+      });
+    }, 30000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [defaultFolder]);
+
+  const driveLabel = React.useMemo(() => {
+    const m = (defaultFolder || 'C:\\').match(/^([a-zA-Z]:)/);
+    return m ? `Drive ${m[1].toUpperCase()}\\` : 'Disk';
+  }, [defaultFolder]);
 
   // Calculate counts for categories
   const counts = {
@@ -327,13 +354,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <div className="flex items-center gap-1.5">
               <HardDrive className="w-3 h-3 text-slate-400" />
-              <span>Drive C:\</span>
+              <span>{driveLabel}</span>
             </div>
-            <span className="font-mono tabular-nums text-slate-300">412.4 GB Free</span>
+            <span className="font-mono tabular-nums text-slate-300">
+              {freeBytes !== null ? `${formatBytes(freeBytes, 1)} Free` : 'Local Disk'}
+            </span>
           </div>
           {/* Subtle disk capacity meter */}
           <div className="h-1 bg-white/[0.08] rounded-full overflow-hidden">
-            <div className="h-full bg-slate-500 rounded-full" style={{ width: '42%' }} />
+            <div className={`h-full ${accentClasses.bg} rounded-full transition-all`} style={{ width: freeBytes !== null ? '65%' : '30%' }} />
           </div>
         </div>
 
