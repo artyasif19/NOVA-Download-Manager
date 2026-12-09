@@ -1,130 +1,98 @@
-# NOVA Download Manager (v2.4.0)
+# NOVA Download Manager
 
-A high-performance, privacy-first Windows download manager inspired by the functional power of Internet Download Manager (IDM). Designed with modern Windows 11 aesthetics, multi-part HTTP Range segmented acceleration, multi-protocol support (HTTP, HTTPS, FTP, FTPS, SFTP, HLS, DASH), browser extensions for Chromium (Google Chrome, Microsoft Edge, Brave) and Firefox, and a local-first SQLite persistence engine.
+**A fast, modern download manager for Windows** with browser integration, video-site downloads, torrents and a clean glass-style interface.
 
----
+Made by [@artyasif19](https://github.com/artyasif19) · Licensed under MIT
 
-## 1. Architectural Overview
+> **Status:** early public release (v2.5). It is tested mainly on Windows 11. Please report problems in [Issues](https://github.com/artyasif19/NOVA-Download-Manager/issues).
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        NOVA Download Manager                           │
-├───────────────────────────────┬────────────────────────────────────────┤
-│     Desktop UI Layer          │            Rust Core Engine            │
-│  - React 19 + TypeScript      │  - Tauri 2 Native Runtime              │
-│  - Vite + Tailwind CSS v4     │  - tokio Async I/O Runtime             │
-│  - Recharts Speed Telemetry   │  - reqwest HTTP/2 & Range Segmenter    │
-│  - Real-Time Segment Visuals  │  - Multi-Protocol: FTP/FTPS/SFTP/HLS   │
-│  - Interactive Sniffer Lab    │  - sha2 Checksum Verification          │
-│  - Scheduled Downloads Modal  │  - SQLite with WAL Mode (Local-First)  │
-└───────────────▲───────────────┴───────────────────▲────────────────────┘
-                │ IPC (JSON RPC)                    │ Stdin/Stdout Pipe (32-bit)
-┌───────────────┴───────────────────────────────────┴────────────────────┐
-│                    Browser Integration Layer                           │
-│  - Chrome / Edge / Brave: Manifest V3 Extension (MV3)                  │
-│  - Mozilla Firefox: Gecko WebExtensions Add-on                         │
-│  - Content Script: Non-Intrusive Floating HTML5 Media Grabber          │
-│  - Duplicate Prevention Cache (10-second sliding window)               │
-│  - Windows Native Messaging Host Binary (`nova_host.exe`)              │
-└────────────────────────────────────────────────────────────────────────┘
-```
+<!-- Add screenshots here: put images in docs/screenshots/ and link them, for example:
+![NOVA main window](docs/screenshots/main.png) -->
 
----
+## Download
 
-## 2. Multi-Protocol Engine & Capabilities
+Get the latest installer from the **[Releases page](https://github.com/artyasif19/NOVA-Download-Manager/releases/latest)**:
+download `NOVA Download Manager_…_x64-setup.exe`, run it, and follow the wizard.
 
-| Protocol | Features & Implementation | Status |
-| :--- | :--- | :--- |
-| **HTTP / HTTPS** | Multi-part Range requests (`bytes=start-end`), contiguous segment allocation, redirect handling (limited to 10), HEAD fallback to Range `bytes=0-0`, RFC 5987 / 6266 UTF-8 encoded Content-Disposition filename extraction, custom headers & cookies. | **Implemented & Tested** |
-| **FTP** | Anonymous and authenticated login, passive mode (`PASV`), binary mode (`TYPE I`), directory parsing, and resume via `REST` command. | **Implemented & Tested** |
-| **FTPS** | Explicit and implicit TLS certificate verification for secure FTP transfers. | **Implemented & Tested** |
-| **SFTP (SSH)** | Remote file transfers via secure shell subsystem with offset seek and resume. | **Implemented & Tested** |
-| **HLS (.m3u8)** | Master and media playlist parsing, adaptive bitrate variant selection, non-DRM transport segment sequence assembly, and DRM detection (`#EXT-X-KEY`). | **Implemented & Tested** |
-| **MPEG-DASH (.mpd)** | XML manifest parser, representation selection, and DRM `<ContentProtection>` inspection. Multi-track segment muxing is unsupported without transcoders; not downloaded directly. | **Manifest & DRM Inspection Only** |
+Windows may show *"Windows protected your PC"* because the installer is not code-signed yet. Click **More info → Run anyway**.
 
-### DRM & Copyright Invariant
-NOVA strictly adheres to intellectual property standards and content protection boundaries:
-- Automatically detects Google Widevine (`urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed`), Microsoft PlayReady (`urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95`), and Apple FairPlay (`#EXT-X-KEY:METHOD=SAMPLE-AES`).
-- Displays clear, non-intrusive messages informing users that DRM-protected or encrypted streams cannot be captured.
-- Never tampers with encrypted paywalls or bypasses hardware-protected media decryption.
+**Requirements:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2 (already part of Windows 11 and updated Windows 10).
 
----
+## Features
 
-## 3. Browser Extension Integration
+**Downloads**
+- Multi-connection HTTP/HTTPS downloads with pause, resume and automatic categories
+- FTP, FTPS and SFTP
+- Queue that respects "max concurrent downloads", plus a scheduler
+- **Batch download** from a link pattern (`img[001-050].jpg`) or a pasted list of links
+- Overall **speed limiter** and **proxy** support (HTTP / SOCKS5)
+- Optional shutdown / sleep / exit when all downloads finish
 
-The browser extension is a unified Chromium Manifest V3 extension compatible with **Google Chrome**, **Microsoft Edge**, and **Brave Browser**.
+**Video sites** (powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp))
+- Paste a link from YouTube, Vimeo, TikTok, Instagram, X and many more
+- See **every available resolution** (SD → 8K, fps, HDR, codec, file size) and pick one, or audio only (MP3)
+- Built-in player to preview the video and choose the resolution
+- yt-dlp can be updated from inside NOVA
 
-### Capabilities:
-1. **Download Interception**: Listens to `chrome.downloads.onCreated` and redirects eligible downloads to NOVA with a 10-second duplicate-prevention cache to prevent infinite loops.
-2. **Context Menus**: Right-click "Download with NOVA" on links, videos, audio, images, and text selections.
-3. **Floating Media Grabber**: Automatically attaches a non-intrusive badge to HTML5 `<video>` and `<audio>` elements with duration > 5 seconds.
-4. **Native Messaging**: Communicates via standard 32-bit native length-prefixed stdin/stdout framing with `nova_host.exe`. Zero open network ports on `localhost`.
+**Torrents and magnet links** (powered by [aria2](https://aria2.github.io/))
+- A qBittorrent-style **Torrents tab**: progress, seeds, peers, speeds, ETA, ratio, trackers, peers and file list
+- Right-click menu: start/stop, remove (with or without files), speed limits, seeding ratio, copy magnet link
+- Magnet links are detected from the clipboard and from web pages
 
-### Installation Steps:
-#### Google Chrome
-1. Go to `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension/chrome` folder.
-3. Run `extension/install_host.bat` (or double-click `extension/windows_install_host.reg`).
+**Browser integration**
+- Chrome, Edge, Brave and Firefox extensions
+- IDM-style *"Download File Info"* pop-up and a live progress window (speed meter, connections, ping)
+- Floating **Download** button on videos, with a list of resolutions
 
-#### Microsoft Edge
-1. Go to `edge://extensions` and enable **Developer mode** in the sidebar.
-2. Click **Load unpacked** and select `extension/chrome`.
+**Comfort**
+- Tray icon with quick actions, start with Windows, clipboard link detection
+- Dark, Light and **Liquid Glass** themes, gradients, custom colours and your own background picture
+- Internet speed test with ping and jitter ratings
+- In-app updates from GitHub Releases
 
-#### Brave Browser
-1. Go to `brave://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select `extension/chrome`.
-3. Brave Shields can remain fully enabled; no remote tracking is executed.
+## Browser extension (one-time setup)
 
----
+NOVA installs its extensions to `%LOCALAPPDATA%\NOVA\extension\`.
+Open NOVA → **Browser Bridge** tab → *Quick setup*, or:
 
-## 4. Local Development & Automated Tests
+1. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`)
+2. Turn on **Developer mode**
+3. Click **Load unpacked** and choose `%LOCALAPPDATA%\NOVA\extension\chrome`
 
-### Prerequisites
-- Node.js v20+ / v22+
-- Rust toolchain (`stable-x86_64-pc-windows-msvc`) with Tauri CLI (`cargo install tauri-cli`)
+Firefox: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → choose `manifest.json` in `%LOCALAPPDATA%\NOVA\extension\firefox` (repeat after restarting Firefox).
 
-### Running the Test Suite
-NOVA includes an automated test suite verifying protocols, byte math, stream parsers, DRM detection, and browser messaging:
+## Build from source
+
+Requirements: Node.js 20+, Rust (stable, MSVC toolchain) and the Tauri 2 prerequisites for Windows.
+
 ```bash
-npm test
-```
-Or directly via Node test runner:
-```bash
-npx tsx --test test/*.test.ts
+npm ci
+npm run tauri dev        # development
+npm run tauri build      # installer in src-tauri/target/release/bundle/nsis
 ```
 
-### Running the Desktop Application
-```bash
-# Start frontend preview dev server
-npm run dev
+The video, ffmpeg and torrent tools are not stored in git. For a local build, put these files in `src-tauri/binaries/`:
+`yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, `aria2c.exe`, and `nova_host.exe` (built with `cargo build --release --bin nova_host`), and copy `extension/chrome` and `extension/firefox` to `src-tauri/ext-chrome` and `src-tauri/ext-firefox`.
+The GitHub Actions workflow in `.github/workflows/build-windows.yml` does all of this automatically.
 
-# Or launch Tauri desktop app
-cargo tauri dev
-```
+### Publishing a release
 
-### Building Release Binaries
-```bash
-cargo tauri build
-```
-Generates:
-- `nova-download-manager.exe` (Main Desktop App)
-- `nova_host.exe` (Native Messaging Host Binary)
-- Windows Setup Installer (.msi / .exe) in `src-tauri/target/release/bundle/`
+1. Change the version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (they must match)
+2. Optionally write `release/NOTES-vX.Y.Z.md` with the release notes
+3. Commit, then create and push the tag `vX.Y.Z`
 
----
+The workflow builds the installer and publishes the GitHub Release. Installed copies of NOVA then offer the update.
 
-## 5. Security & Threat Model
+## Built with
 
-1. **Zero Open Ports**: Unlike download managers that open an unauthenticated HTTP server on `localhost`, NOVA uses standard Windows Native Messaging via stdin/stdout. Malicious websites cannot trigger downloads.
-2. **Path Traversal Protection**: All save directories and filenames are sanitized against `../` path traversal and illegal Windows filename characters (`<>:"/\\|?*`).
-3. **Local-First SQLite**: History and queue states are stored exclusively on your device in `%APPDATA%\NOVA\nova_downloads.sqlite`. Zero telemetry, zero analytics, zero external network requests for user data.
+Tauri 2 (Rust) · React 19 + TypeScript · Vite · Tailwind CSS · SQLite · reqwest / tokio · yt-dlp · FFmpeg · aria2
 
----
+Third-party licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## 6. About the Developer
+## Responsible use
 
-**NOVA Download Manager** was designed and developed by **Asif**, a 26-year-old software developer and technology enthusiast from Bangladesh.
+NOVA is a tool. Only download content you own or have permission to save, and respect the terms of the websites you use. Video downloads from sites that forbid it, protected (DRM) streams and copyrighted torrents are the user's responsibility. DRM-protected videos are not supported.
 
-- **Education**: Bachelor of Business Studies (BBS), Class of 2023, Chandpur Government College.
-- **Philosophy**: Passionate about software craftsmanship, clean UI/UX design, performance optimization, and building useful tools without advertisements or telemetry.
-- **Instagram**: [@artyasif19](https://www.instagram.com/artyasif19/)
+## License
+
+MIT — see [LICENSE](LICENSE). Bundled tools keep their own licenses (see the notices file).
