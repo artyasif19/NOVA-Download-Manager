@@ -1125,8 +1125,6 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
             )}
           </div>
 
-          </div>
-
           </>)}
 
           {/* Advanced Options: Available for HTTP/FTP, TorrentBD Cookies, and Video Cookies */}
