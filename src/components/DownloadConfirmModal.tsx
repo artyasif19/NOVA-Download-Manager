@@ -17,6 +17,7 @@ export interface ExtensionDownloadRequest {
   totalBytes: number;
   mimeType: string;
   referrer: string;
+  cookies?: string;
   nonce: number;
 }
 
@@ -127,6 +128,7 @@ export const DownloadConfirmModal: React.FC<DownloadConfirmModalProps> = ({
       dateAdded: Date.now(),
       priority: 'normal',
       headers: request.referrer ? { Referer: request.referrer } : undefined,
+      cookies: request.cookies || undefined,
     };
   };
 

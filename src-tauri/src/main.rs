@@ -595,11 +595,21 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                 || url_lower.contains(".torrent?")
                                 || mime_lower.contains("bittorrent");
 
+                            let req_cookies = val
+                                .get("cookies")
+                                .and_then(|c| c.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                                .map(|s| s.trim().to_string());
+
                             if is_torrent_link {
-                                // Magnet or .torrent link clicked in the browser: open the torrent pop-up
+                                // Magnet or .torrent link clicked in the browser: open the torrent pop-up (with cookies for TorrentBD etc.)
                                 match video_mgr.app_handle() {
                                     Some(app) => {
-                                        let payload = serde_json::json!({ "url": url_str, "torrent": true });
+                                        let payload = serde_json::json!({
+                                            "url": url_str,
+                                            "torrent": true,
+                                            "cookies": req_cookies
+                                        });
                                         if dialogs::open(&app, "confirm", &payload).is_err() {
                                             host_setup::bring_to_front(&app);
                                             let _ = app.emit("open-link", serde_json::json!({ "url": url_str }));
@@ -624,7 +634,8 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                         let payload = serde_json::json!({
                                             "url": url_str,
                                             "video": true,
-                                            "quality": quality
+                                            "quality": quality,
+                                            "cookies": req_cookies
                                         });
                                         if dialogs::open(&app, "confirm", &payload).is_err() {
                                             // pop-up could not open: fall back to the main window
@@ -668,7 +679,8 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                                 "filename": val.get("filename").and_then(|f| f.as_str()).unwrap_or(""),
                                                 "totalBytes": val.get("total_bytes").or_else(|| val.get("totalBytes")).and_then(|t| t.as_u64()).unwrap_or(0),
                                                 "mimeType": val.get("mime_type").or_else(|| val.get("mimeType")).and_then(|m| m.as_str()).unwrap_or(""),
-                                                "referrer": val.get("referrer").and_then(|r| r.as_str()).unwrap_or("")
+                                                "referrer": val.get("referrer").and_then(|r| r.as_str()).unwrap_or(""),
+                                                "cookies": req_cookies
                                             });
                                             if dialogs::open(&app, "confirm", &payload).is_err() {
                                                 host_setup::bring_to_front(&app);
@@ -734,7 +746,7 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                                 segments_count: 8,
                                                 expected_sha256: None,
                                                 headers: None,
-                                                cookies: None,
+                                                cookies: req_cookies,
                                                 username: None,
                                                 password: None,
                                             };
@@ -1086,6 +1098,7 @@ fn main() {
             host_setup::get_extension_info,
             host_setup::open_folder,
             host_setup::open_browser_extensions,
+            host_setup::launch_browser_with_extension,
             host_setup::set_autostart,
             pause_download,
             resume_download,

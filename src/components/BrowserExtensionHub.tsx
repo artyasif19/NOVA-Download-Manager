@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ExtensionInfo, getExtensionInfo, openBrowserExtensions, openFolder, isTauriEnvironment } from '../services/tauriBridge';
+import { ExtensionInfo, getExtensionInfo, launchBrowserWithExtension, openBrowserExtensions, openFolder, isTauriEnvironment } from '../services/tauriBridge';
 import { 
   Chrome, 
   Terminal, 
@@ -33,19 +33,50 @@ interface BrowserExtensionHubProps {
   };
 }
 
+const BROWSER_LABELS: Record<string, string> = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  brave: 'Brave',
+  opera: 'Opera',
+  opera_gx: 'Opera GX',
+  vivaldi: 'Vivaldi',
+  chromium: 'Chromium',
+  firefox: 'Firefox',
+  zen: 'Zen Browser',
+  librewolf: 'LibreWolf',
+  floorp: 'Floorp',
+  waterfox: 'Waterfox',
+};
+
 const ExtensionQuickSetup: React.FC<{ accentClasses: { bg: string; text: string } }> = ({ accentClasses }) => {
   const [info, setInfo] = useState<ExtensionInfo | null>(null);
+  const [launchMsg, setLaunchMsg] = useState('');
   useEffect(() => {
     getExtensionInfo().then(setInfo);
   }, []);
   if (!isTauriEnvironment()) return null;
+
+  const detected = info?.installed_browsers && info.installed_browsers.length > 0
+    ? info.installed_browsers
+    : ['chrome', 'edge', 'brave', 'opera', 'vivaldi', 'firefox'];
+
+  const handleLaunch = async (b: string) => {
+    setLaunchMsg('');
+    try {
+      await launchBrowserWithExtension(b);
+      setLaunchMsg(`Launched ${BROWSER_LABELS[b] || b} with NOVA extension.`);
+    } catch (e: any) {
+      setLaunchMsg(String(e?.message || e));
+    }
+  };
+
   return (
     <div className="p-4 rounded-xl border border-white/[0.1] bg-white/[0.03] space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-slate-100 font-semibold text-sm">Quick setup (one time)</div>
+          <div className="text-slate-100 font-semibold text-sm">All-Browser Integration (12 Browsers Supported)</div>
           <div className="text-slate-400 mt-0.5">
-            NOVA has already registered its browser helper. Add the extension to your browser once:
+            NOVA automatically registers Chrome, Edge, Brave, Opera, Opera GX, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Floorp & Waterfox.
           </div>
         </div>
         <span
@@ -56,36 +87,51 @@ const ExtensionQuickSetup: React.FC<{ accentClasses: { bg: string; text: string 
           {info === null ? 'Checking...' : info.host_ready ? 'Browser helper ready' : 'Helper missing - reinstall NOVA'}
         </span>
       </div>
-      <ol className="list-decimal pl-5 space-y-1 text-slate-300">
-        <li>Click your browser below to open its extensions page, then switch on <b>Developer mode</b> (top-right).</li>
-        <li>Click <b>Load unpacked</b> and choose the NOVA extension folder (use "Open extension folder" to find it).</li>
-        <li>Done. A "Download this video" button appears on videos, and downloads open NOVA's confirmation window.</li>
-      </ol>
+
+      <p className="text-[11px] text-slate-400">
+        Chrome, Edge & Firefox require one click to enable local extensions (browsers block silent third-party extension installs for security). Click <b>Launch with Extension</b> or enable <b>Developer mode → Load unpacked</b> once:
+      </p>
+
       <div className="flex flex-wrap items-center gap-2">
-        {(['chrome', 'edge', 'brave'] as const).map((b) => (
-          <button
-            key={b}
-            onClick={() => openBrowserExtensions(b)}
-            className={`px-3 py-1.5 rounded-md font-semibold text-slate-950 ${accentClasses.bg}`}
-          >
-            Open {b === 'chrome' ? 'Chrome' : b === 'edge' ? 'Edge' : 'Brave'} extensions
-          </button>
+        {detected.map((b) => (
+          <div key={b} className="inline-flex items-center rounded-md overflow-hidden border border-white/[0.12]">
+            <button
+              onClick={() => handleLaunch(b)}
+              title={`Launch ${BROWSER_LABELS[b] || b} with NOVA extension`}
+              className={`px-2.5 py-1.5 font-semibold text-slate-950 ${accentClasses.bg} text-[11px] hover:brightness-110`}
+            >
+              Launch {BROWSER_LABELS[b] || b}
+            </button>
+            <button
+              onClick={() => openBrowserExtensions(b)}
+              title={`Open ${BROWSER_LABELS[b] || b} extensions page`}
+              className="px-2 py-1.5 bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 text-[11px]"
+            >
+              Extensions
+            </button>
+          </div>
         ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => info && openFolder(info.chrome_dir)}
           className="px-3 py-1.5 rounded-md border border-white/[0.15] text-slate-200 hover:bg-white/[0.06]"
         >
-          Open extension folder (Chrome / Edge / Brave)
+          Open Chromium Extension Folder
         </button>
         <button
           onClick={() => info && openFolder(info.firefox_dir)}
           className="px-3 py-1.5 rounded-md border border-white/[0.15] text-slate-200 hover:bg-white/[0.06]"
         >
-          Firefox folder
+          Open Firefox / Zen / LibreWolf (.xpi) Folder
         </button>
       </div>
+      {launchMsg && <div className="text-[11px] text-cyan-300">{launchMsg}</div>}
       {info && (
-        <div className="font-mono text-[11px] text-slate-500 break-all">{info.chrome_dir}</div>
+        <div className="font-mono text-[11px] text-slate-500 break-all">
+          Chromium: {info.chrome_dir} · Gecko .xpi: {info.firefox_xpi}
+        </div>
       )}
     </div>
   );

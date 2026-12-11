@@ -12,9 +12,15 @@
   window.__novaGrabberLoaded = true;
 
   const VIDEO_SITES = [
-    "youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com", "dailymotion.com",
-    "twitch.tv", "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
-    "twitter.com", "x.com", "reddit.com", "soundcloud.com", "bilibili.com"
+    "youtube.com", "youtu.be", "youtube-nocookie.com", "music.youtube.com",
+    "vimeo.com", "dailymotion.com", "dai.ly", "twitch.tv", "tiktok.com",
+    "instagram.com", "instagr.am", "threads.net", "threads.com",
+    "facebook.com", "fb.watch", "fb.com", "twitter.com", "x.com",
+    "reddit.com", "redd.it", "soundcloud.com", "bilibili.com", "b23.tv",
+    "rumble.com", "kick.com", "pinterest.com", "pin.it", "streamable.com",
+    "vk.com", "vkvideo.ru", "ok.ru", "bsky.app", "odysee.com", "bitchute.com",
+    "linkedin.com", "tumblr.com", "douyin.com", "xiaohongshu.com", "weibo.com",
+    "crunchyroll.com", "loom.com"
   ];
   const QUALITIES = [
     ["best", "Best quality"],

@@ -45,6 +45,7 @@ type ConfirmData = {
   totalBytes?: number;
   mimeType?: string;
   referrer?: string;
+  cookies?: string;
   video?: boolean;
   torrent?: boolean;
   quality?: string;
@@ -192,7 +193,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
         if (isTorrent) {
           return;
         } else if (isVideo) {
-          const info = await probeVideo(data.url);
+          const info = await probeVideo(data.url, undefined, data.cookies);
           if (cancelled) return;
           setVideoInfo(info);
           setFilename(info.title || 'video');
@@ -245,6 +246,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
         supportsRange: true,
         dateAdded: Date.now(),
         priority: 'normal',
+        cookies: data.cookies || undefined,
       };
     }
     if (isVideo) {
@@ -265,10 +267,11 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
         dateAdded: Date.now(),
         priority: 'normal',
         videoQuality: quality,
+        cookies: data.cookies || undefined,
       };
     }
-    const bytes = totalBytes > 0 ? totalBytes : 150 * 1024 * 1024;
-    const segs = supportsRange ? settings.maxConnectionsPerDownload : 1;
+    const bytes = totalBytes > 0 ? totalBytes : 0;
+    const segs = bytes > 0 && supportsRange ? settings.maxConnectionsPerDownload : 1;
     return {
       id,
       url: data.url,
@@ -281,13 +284,14 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
       category,
       protocol: detectProtocol(data.url),
       segmentsCount: segs,
-      segments: generateSegments(bytes, segs),
+      segments: bytes > 0 ? generateSegments(bytes, segs) : [],
       supportsRange,
       isResumable: supportsRange,
       etag: etag || undefined,
       dateAdded: Date.now(),
       priority: 'normal',
       headers: data.referrer ? { Referer: data.referrer } : undefined,
+      cookies: data.cookies || undefined,
     };
   };
 
@@ -311,10 +315,10 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
           },
         });
       } else if (isTorrent) {
-        await invokeCommand('start_torrent', { request: { id: item.id, url: item.url, directory: item.directory } });
+        await invokeCommand('start_torrent', { request: { id: item.id, url: item.url, directory: item.directory, cookies: item.cookies || null } });
       } else if (isVideo) {
         await invokeCommand('start_video_download', {
-          request: { id: item.id, url: item.url, directory: item.directory, quality: item.videoQuality || 'best' },
+          request: { id: item.id, url: item.url, directory: item.directory, quality: item.videoQuality || 'best', cookies: item.cookies || null },
         });
       } else {
         await invokeCommand('start_download', { request: item });

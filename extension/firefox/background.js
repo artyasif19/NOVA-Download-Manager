@@ -160,6 +160,7 @@ browser.downloads.onCreated.addListener(async (downloadItem) => {
   }
   RECENT_DOWNLOADS_CACHE.set(url, now);
 
+  const cookies = await getCookiesForUrl(url);
   const response = await novaSend({
     action: "can_handle",
     url: downloadItem.url,
@@ -167,6 +168,7 @@ browser.downloads.onCreated.addListener(async (downloadItem) => {
     referrer: downloadItem.referrer || parsedUrl.origin,
     totalBytes: downloadItem.totalBytes > 0 ? downloadItem.totalBytes : undefined,
     mimeType: downloadItem.mime,
+    cookies,
     client: "firefox-extension",
     timestamp: now
   });
@@ -191,14 +193,17 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
   if (request.action === "send_video_page") {
-    novaSend({
-      action: "can_handle",
-      url: request.url,
-      video: true,
-      quality: request.quality || "best",
-      client: "firefox-extension",
-      timestamp: Date.now()
-    }).then(res => sendResponse(res));
+    getCookiesForUrl(request.url).then((cookies) => {
+      novaSend({
+        action: "can_handle",
+        url: request.url,
+        video: true,
+        quality: request.quality || "best",
+        cookies,
+        client: "firefox-extension",
+        timestamp: Date.now()
+      }).then(res => sendResponse(res));
+    });
     return true;
   }
   if (request.action === "send_magnet") {
@@ -222,12 +227,25 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
+async function getCookiesForUrl(url) {
+  try {
+    if (!browser.cookies || !url || !/^https?:/i.test(url)) return undefined;
+    const list = await browser.cookies.getAll({ url });
+    if (!list || list.length === 0) return undefined;
+    return list.map((c) => `${c.name}=${c.value}`).join("; ");
+  } catch {
+    return undefined;
+  }
+}
+
 async function sendDownloadToNova(payload) {
+  const cookies = await getCookiesForUrl(payload.url);
   return novaSend({
     action: "can_handle",
     url: payload.url,
     filename: payload.filename || extractFilename(payload.url),
     referrer: payload.referrer,
+    cookies,
     client: "firefox-extension",
     timestamp: Date.now()
   });

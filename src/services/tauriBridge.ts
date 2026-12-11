@@ -409,9 +409,11 @@ export async function getDiskFreeSpace(path: string): Promise<number | null> {
 export interface ExtensionInfo {
   chrome_dir: string;
   firefox_dir: string;
+  firefox_xpi: string;
   chrome_ready: boolean;
   firefox_ready: boolean;
   host_ready: boolean;
+  installed_browsers?: string[];
 }
 
 export async function getExtensionInfo(): Promise<ExtensionInfo | null> {
@@ -429,9 +431,14 @@ export async function openFolder(path: string): Promise<void> {
   await invoke('open_folder', { path });
 }
 
-export async function openBrowserExtensions(browser: 'chrome' | 'edge' | 'brave' | 'firefox'): Promise<void> {
+export async function openBrowserExtensions(browser: string): Promise<void> {
   if (!isTauriEnvironment()) return;
   await invoke('open_browser_extensions', { browser });
+}
+
+export async function launchBrowserWithExtension(browser: string): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  await invoke('launch_browser_with_extension', { browser });
 }
 
 export async function setAutostart(enabled: boolean): Promise<void> {

@@ -118,6 +118,178 @@ fn reg_set_default(key: &str, value: &str) {
     let _ = cmd.output();
 }
 
+fn write_manifest_if_parent_exists(dir: &Path, filename: &str, json_str: &str) {
+    // Only create NativeMessagingHosts inside browsers whose config dir already exists, or Opera/Zen
+    if let Some(browser_root) = dir.parent() {
+        if browser_root.is_dir() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(filename), json_str);
+        }
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// Writes an uncompressed (STORE) ZIP/XPI archive from all files inside `src_dir`.
+fn write_stored_zip(src_dir: &Path, out_file: &Path) -> std::io::Result<()> {
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let p = entry.path();
+            if p.is_dir() {
+                collect(root, &p, out)?;
+            } else if p.is_file() {
+                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                out.push((rel, std::fs::read(&p)?));
+            }
+        }
+        Ok(())
+    }
+    collect(src_dir, src_dir, &mut files)?;
+
+    let mut archive: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, data) in &files {
+        let name_bytes = name.as_bytes();
+        let crc = crc32(data);
+        let len = data.len() as u32;
+        let offset = archive.len() as u32;
+
+        // Local file header
+        archive.extend_from_slice(&0x04034B50u32.to_le_bytes());
+        archive.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        archive.extend_from_slice(&0u16.to_le_bytes());  // flags
+        archive.extend_from_slice(&0u16.to_le_bytes());  // compression = STORE
+        archive.extend_from_slice(&0u16.to_le_bytes());  // time
+        archive.extend_from_slice(&0x5421u16.to_le_bytes()); // date
+        archive.extend_from_slice(&crc.to_le_bytes());
+        archive.extend_from_slice(&len.to_le_bytes());
+        archive.extend_from_slice(&len.to_le_bytes());
+        archive.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        archive.extend_from_slice(&0u16.to_le_bytes());
+        archive.extend_from_slice(name_bytes);
+        archive.extend_from_slice(data);
+
+        // Central directory header
+        central.extend_from_slice(&0x02014B50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0x5421u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let cd_offset = archive.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = files.len() as u16;
+    archive.extend_from_slice(&central);
+
+    // End of central directory record
+    archive.extend_from_slice(&0x06054B50u32.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&count.to_le_bytes());
+    archive.extend_from_slice(&count.to_le_bytes());
+    archive.extend_from_slice(&cd_size.to_le_bytes());
+    archive.extend_from_slice(&cd_offset.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    std::fs::write(out_file, archive)
+}
+
+fn find_browser_executable(browser: &str) -> Option<PathBuf> {
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    let pf86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".to_string());
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+
+    let candidates: Vec<PathBuf> = match browser {
+        "chrome" => vec![
+            PathBuf::from(&pf).join(r"Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(&pf86).join(r"Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe"),
+        ],
+        "edge" => vec![
+            PathBuf::from(&pf86).join(r"Microsoft\Edge\Application\msedge.exe"),
+            PathBuf::from(&pf).join(r"Microsoft\Edge\Application\msedge.exe"),
+        ],
+        "brave" => vec![
+            PathBuf::from(&pf).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            PathBuf::from(&pf86).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            PathBuf::from(&local).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ],
+        "opera" => vec![
+            PathBuf::from(&local).join(r"Programs\Opera\opera.exe"),
+            PathBuf::from(&pf).join(r"Opera\opera.exe"),
+        ],
+        "opera_gx" => vec![
+            PathBuf::from(&local).join(r"Programs\Opera GX\opera.exe"),
+        ],
+        "vivaldi" => vec![
+            PathBuf::from(&local).join(r"Vivaldi\Application\vivaldi.exe"),
+            PathBuf::from(&pf).join(r"Vivaldi\Application\vivaldi.exe"),
+        ],
+        "chromium" => vec![
+            PathBuf::from(&local).join(r"Chromium\Application\chrome.exe"),
+            PathBuf::from(&pf).join(r"Chromium\Application\chrome.exe"),
+        ],
+        "firefox" => vec![
+            PathBuf::from(&pf).join(r"Mozilla Firefox\firefox.exe"),
+            PathBuf::from(&pf86).join(r"Mozilla Firefox\firefox.exe"),
+        ],
+        "zen" => vec![
+            PathBuf::from(&pf).join(r"Zen Browser\zen.exe"),
+            PathBuf::from(&local).join(r"Programs\Zen Browser\zen.exe"),
+        ],
+        "librewolf" => vec![
+            PathBuf::from(&pf).join(r"LibreWolf\librewolf.exe"),
+            PathBuf::from(&pf86).join(r"LibreWolf\librewolf.exe"),
+        ],
+        "floorp" => vec![
+            PathBuf::from(&pf).join(r"Ablaze Floorp\floorp.exe"),
+        ],
+        "waterfox" => vec![
+            PathBuf::from(&pf).join(r"Waterfox\waterfox.exe"),
+        ],
+        _ => Vec::new(),
+    };
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+pub fn detect_installed_browsers() -> Vec<String> {
+    [
+        "chrome", "edge", "brave", "opera", "opera_gx", "vivaldi", "chromium",
+        "firefox", "zen", "librewolf", "floorp", "waterfox",
+    ]
+    .iter()
+    .filter(|b| find_browser_executable(b).is_some())
+    .map(|b| (*b).to_string())
+    .collect()
+}
+
 /// Installs everything the browser extension needs. Safe to run on every start.
 pub fn ensure_native_host(app: &AppHandle) -> Result<(), String> {
     let base = nova_dir();
@@ -133,11 +305,19 @@ pub fn ensure_native_host(app: &AppHandle) -> Result<(), String> {
         return Err("nova_host.exe was not found in the installation".to_string());
     }
 
-    // 2. Extensions -> stable folders
+    // 2. Extensions -> stable folders + .xpi / .zip packages
     for browser in ["chrome", "firefox"] {
         if let Some(src) = find_extension_source(app, browser) {
             let _ = copy_dir(&src, &base.join("extension").join(browser));
         }
+    }
+    let chrome_ext_dir = base.join("extension").join("chrome");
+    let firefox_ext_dir = base.join("extension").join("firefox");
+    if chrome_ext_dir.join("manifest.json").is_file() {
+        let _ = write_stored_zip(&chrome_ext_dir, &base.join("extension").join("nova-chromium.zip"));
+    }
+    if firefox_ext_dir.join("manifest.json").is_file() {
+        let _ = write_stored_zip(&firefox_ext_dir, &base.join("extension").join("nova-firefox.xpi"));
     }
 
     // 3. Manifests
@@ -156,14 +336,14 @@ pub fn ensure_native_host(app: &AppHandle) -> Result<(), String> {
         "type": "stdio",
         "allowed_extensions": [FIREFOX_EXTENSION_ID]
     });
+    let chrome_json = serde_json::to_string_pretty(&chrome_manifest).unwrap_or_default();
+    let firefox_json = serde_json::to_string_pretty(&firefox_manifest).unwrap_or_default();
     let chrome_manifest_path = base.join("com.nova.downloadmanager.json");
     let firefox_manifest_path = base.join("com.nova.downloadmanager.firefox.json");
-    std::fs::write(&chrome_manifest_path, serde_json::to_string_pretty(&chrome_manifest).unwrap_or_default())
-        .map_err(|e| e.to_string())?;
-    std::fs::write(&firefox_manifest_path, serde_json::to_string_pretty(&firefox_manifest).unwrap_or_default())
-        .map_err(|e| e.to_string())?;
+    std::fs::write(&chrome_manifest_path, &chrome_json).map_err(|e| e.to_string())?;
+    std::fs::write(&firefox_manifest_path, &firefox_json).map_err(|e| e.to_string())?;
 
-    // 4. Registry registration (current user)
+    // 4. Registry registration across Chromium & Firefox browser families (current user, zero admin needed)
     let chrome_path = chrome_manifest_path.to_string_lossy().to_string();
     let firefox_path = firefox_manifest_path.to_string_lossy().to_string();
     for vendor in [
@@ -175,10 +355,32 @@ pub fn ensure_native_host(app: &AppHandle) -> Result<(), String> {
     ] {
         reg_set_default(&format!(r"{}\{}", vendor, HOST_NAME), &chrome_path);
     }
-    reg_set_default(
-        &format!(r"HKCU\Software\Mozilla\NativeMessagingHosts\{}", HOST_NAME),
-        &firefox_path,
-    );
+    for vendor in [
+        r"HKCU\Software\Mozilla\NativeMessagingHosts",
+        r"HKCU\Software\LibreWolf\NativeMessagingHosts",
+        r"HKCU\Software\Waterfox\NativeMessagingHosts",
+    ] {
+        reg_set_default(&format!(r"{}\{}", vendor, HOST_NAME), &firefox_path);
+    }
+
+    // Opera, Opera GX, Zen Browser, LibreWolf, Floorp & Waterfox %APPDATA% NativeMessagingHosts drops
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let app_p = PathBuf::from(appdata);
+        for rel in [
+            r"Opera Software\Opera Stable\NativeMessagingHosts",
+            r"Opera Software\Opera GX Stable\NativeMessagingHosts",
+        ] {
+            write_manifest_if_parent_exists(&app_p.join(rel), "com.nova.downloadmanager.json", &chrome_json);
+        }
+        for rel in [
+            r"zen\NativeMessagingHosts",
+            r"librewolf\NativeMessagingHosts",
+            r"Floorp\NativeMessagingHosts",
+            r"Waterfox\NativeMessagingHosts",
+        ] {
+            write_manifest_if_parent_exists(&app_p.join(rel), "com.nova.downloadmanager.json", &firefox_json);
+        }
+    }
 
     register_link_handlers();
     Ok(())
@@ -188,9 +390,11 @@ pub fn ensure_native_host(app: &AppHandle) -> Result<(), String> {
 pub struct ExtensionInfo {
     pub chrome_dir: String,
     pub firefox_dir: String,
+    pub firefox_xpi: String,
     pub chrome_ready: bool,
     pub firefox_ready: bool,
     pub host_ready: bool,
+    pub installed_browsers: Vec<String>,
 }
 
 #[tauri::command]
@@ -200,12 +404,15 @@ pub fn get_extension_info(app: AppHandle) -> ExtensionInfo {
     let base = nova_dir();
     let chrome = base.join("extension").join("chrome");
     let firefox = base.join("extension").join("firefox");
+    let xpi = base.join("extension").join("nova-firefox.xpi");
     ExtensionInfo {
         chrome_dir: chrome.to_string_lossy().to_string(),
         firefox_dir: firefox.to_string_lossy().to_string(),
+        firefox_xpi: xpi.to_string_lossy().to_string(),
         chrome_ready: chrome.join("manifest.json").is_file(),
         firefox_ready: firefox.join("manifest.json").is_file(),
         host_ready: base.join("nova_host.exe").is_file(),
+        installed_browsers: detect_installed_browsers(),
     }
 }
 
@@ -219,19 +426,62 @@ pub fn open_folder(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the extensions page of a browser (chrome | edge | brave).
+/// Opens the extensions page of a browser (supports Chrome, Edge, Brave, Opera, Opera GX, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Floorp, Waterfox).
 #[tauri::command]
 pub fn open_browser_extensions(browser: String) -> Result<(), String> {
-    let (exe, url) = match browser.as_str() {
-        "edge" => ("msedge", "edge://extensions"),
-        "brave" => ("brave", "brave://extensions"),
-        "firefox" => ("firefox", "about:debugging#/runtime/this-firefox"),
-        _ => ("chrome", "chrome://extensions"),
+    let url = match browser.as_str() {
+        "edge" => "edge://extensions",
+        "brave" => "brave://extensions",
+        "opera" | "opera_gx" => "opera://extensions",
+        "vivaldi" => "vivaldi://extensions",
+        "firefox" | "zen" | "librewolf" | "floorp" | "waterfox" => "about:debugging#/runtime/this-firefox",
+        _ => "chrome://extensions",
+    };
+    if let Some(exe) = find_browser_executable(&browser) {
+        Command::new(exe).arg(url).spawn().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let fallback_exe = match browser.as_str() {
+        "edge" => "msedge",
+        "brave" => "brave",
+        "opera" | "opera_gx" => "opera",
+        "vivaldi" => "vivaldi",
+        "firefox" | "zen" | "librewolf" | "floorp" | "waterfox" => "firefox",
+        _ => "chrome",
     };
     let mut cmd = Command::new("cmd");
-    cmd.args(["/C", "start", "", exe, url]);
+    cmd.args(["/C", "start", "", fallback_exe, url]);
     hide_window(&mut cmd);
     cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Launches the browser with the NOVA extension pre-loaded (--load-extension for Chromium or opening nova-firefox.xpi for Gecko).
+#[tauri::command]
+pub fn launch_browser_with_extension(app: AppHandle, browser: String) -> Result<(), String> {
+    let _ = ensure_native_host(&app);
+    let base = nova_dir().join("extension");
+    let exe = find_browser_executable(&browser)
+        .ok_or_else(|| format!("Browser '{}' was not found on this PC", browser))?;
+
+    match browser.as_str() {
+        "firefox" | "zen" | "librewolf" | "floorp" | "waterfox" => {
+            let xpi = base.join("nova-firefox.xpi");
+            if xpi.is_file() {
+                Command::new(exe).arg(xpi).spawn().map_err(|e| e.to_string())?;
+            } else {
+                Command::new(exe).arg("about:debugging#/runtime/this-firefox").spawn().map_err(|e| e.to_string())?;
+            }
+        }
+        _ => {
+            let chrome_dir = base.join("chrome");
+            if !chrome_dir.join("manifest.json").is_file() {
+                return Err("NOVA Chrome extension folder was not found".to_string());
+            }
+            let arg = format!("--load-extension={}", chrome_dir.display());
+            Command::new(exe).arg(arg).spawn().map_err(|e| e.to_string())?;
+        }
+    }
     Ok(())
 }
 

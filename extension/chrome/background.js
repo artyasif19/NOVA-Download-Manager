@@ -146,6 +146,17 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 // Safe protocol allowlist for download interception
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:", "ftp:", "ftps:", "sftp:"]);
 
+async function getCookiesForUrl(url) {
+  try {
+    if (!chrome.cookies || !url || !/^https?:/i.test(url)) return undefined;
+    const list = await chrome.cookies.getAll({ url });
+    if (!list || list.length === 0) return undefined;
+    return list.map((c) => `${c.name}=${c.value}`).join("; ");
+  } catch {
+    return undefined;
+  }
+}
+
 // Intercept browser downloads (on by default, can be switched off in the extension popup)
 chrome.downloads.onCreated.addListener(async (downloadItem) => {
   const { autoIntercept } = await chrome.storage.local.get(["autoIntercept"]);
@@ -174,6 +185,7 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
   }
   RECENT_DOWNLOADS_CACHE.set(url, now);
 
+  const cookies = await getCookiesForUrl(url);
   const handoffPayload = {
     action: "can_handle",
     url: downloadItem.url,
@@ -181,6 +193,7 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     referrer: downloadItem.referrer || parsedUrl.origin,
     totalBytes: downloadItem.totalBytes > 0 ? downloadItem.totalBytes : undefined,
     mimeType: downloadItem.mime,
+    cookies,
     client: "chromium-extension",
     timestamp: now
   };
@@ -210,15 +223,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }, (result) => sendResponse(result));
     return true;
   } else if (message.action === "send_video_page") {
-    // A page link from a video site (YouTube etc.): NOVA's video downloader takes over
-    novaSend({
-      action: "can_handle",
-      url: message.url,
-      video: true,
-      quality: message.quality || "best",
-      client: "chromium-extension",
-      timestamp: Date.now()
-    }).then(sendResponse);
+    // A page link from a video site (YouTube, Instagram, Threads, X, Facebook, ...): NOVA's video downloader takes over
+    getCookiesForUrl(message.url).then((cookies) => {
+      novaSend({
+        action: "can_handle",
+        url: message.url,
+        video: true,
+        quality: message.quality || "best",
+        cookies,
+        client: "chromium-extension",
+        timestamp: Date.now()
+      }).then(sendResponse);
+    });
     return true;
   } else if (message.action === "send_magnet") {
     novaSend({
@@ -240,20 +256,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-function sendDownloadToNova(details, callback) {
+async function sendDownloadToNova(details, callback) {
+  const cookies = await getCookiesForUrl(details.url);
   const message = {
     action: "can_handle",
     url: details.url,
     filename: details.filename || extractFilename(details.url),
     referrer: details.referrer,
     headers: details.referrer ? { "Referer": details.referrer, ...(details.headers || {}) } : details.headers,
+    cookies,
     category: details.category || "documents",
     client: "chromium-extension",
     timestamp: Date.now()
   };
-  novaSend(message).then((response) => {
-    if (callback) callback(response);
-  });
+  const response = await novaSend(message);
+  if (callback) callback(response);
 }
 
 function extractFilename(url) {

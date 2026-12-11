@@ -8,6 +8,7 @@
     "contextMenus",
     "nativeMessaging",
     "storage",
+    "cookies",
     "<all_urls>"
   ],
   "background": {
