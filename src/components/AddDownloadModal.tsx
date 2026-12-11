@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { browseRemoteDirectory, classifyLink, DirectoryListing, invokeCommand, isTauriEnvironment, pickFolder, pickTorrentFile, probeVideo, resolutionName, VideoInfo } from '../services/tauriBridge';
-import { detectProtocol } from '../services/protocolParser';
+import { detectProtocol, isPrivateOrLocalHost, normalizeSmartUrl } from '../services/protocolParser';
 import { 
   X, 
   Download, 
@@ -38,7 +38,7 @@ import {
   ProtocolCredentials, 
   StreamInfo 
 } from '../types/download';
-import { probeUrl, generateSegments, ProbeResult } from '../services/downloadEngine';
+import { probeUrl, generateSegments, extractFilename, ProbeResult } from '../services/downloadEngine';
 import { 
   formatBytes, 
   categorizeExtension, 
@@ -71,8 +71,10 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   accentClasses,
 }) => {
   const [protocol, setProtocol] = useState<DownloadProtocol>('https');
+  const [manualOverride, setManualOverride] = useState(false);
   const [url, setUrl] = useState('');
   const [filename, setFilename] = useState('');
+  const [filenameEdited, setFilenameEdited] = useState(false);
   const [directory, setDirectory] = useState(settings.defaultFolder);
   const [category, setCategory] = useState<'video_audio' | 'documents' | 'compressed' | 'applications' | 'custom'>('documents');
   const [segmentsCount, setSegmentsCount] = useState(settings.maxConnectionsPerDownload);
@@ -114,25 +116,53 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   const [dirLoading, setDirLoading] = useState(false);
   const [dirSearch, setDirSearch] = useState('');
   const [dirSelectedUrls, setDirSelectedUrls] = useState<Set<string>>(new Set());
+  const lastProbedUrlRef = React.useRef<string>('');
 
-  // Opened by the browser extension's "Download this video" button
+  const inferProtocol = (raw: string): DownloadProtocol => {
+    const t = raw.trim();
+    if (!t) return 'https';
+    if (/^magnet:/i.test(t) || /\.torrent(\?|$)/i.test(t) || /^[a-zA-Z]:[\\/].*\.torrent$/i.test(t)) {
+      return 'torrent';
+    }
+    const norm = normalizeSmartUrl(t);
+    if (isVideoSiteUrl(norm)) return 'video';
+    return detectProtocol(norm);
+  };
+
+  // Reset per-open transient flags
+  useEffect(() => {
+    if (isOpen) {
+      setManualOverride(false);
+      setFilenameEdited(false);
+      setProbeError('');
+      setDirListing(null);
+      lastProbedUrlRef.current = '';
+    }
+  }, [isOpen]);
+
+  // Opened by the browser extension's "Download this video" button or clipboard
   useEffect(() => {
     if (isOpen && prefill && prefill.url === 'magnet:') {
       setUrl('');
       setProtocol('torrent');
+      setManualOverride(false);
       setVideoInfo(null);
       return;
     }
     if (isOpen && prefill && prefill.url) {
+      const normalized = normalizeSmartUrl(prefill.url);
       setUrl(prefill.url);
-      const kind = classifyLink(prefill.url);
-      if (kind === 'magnet' || /\.torrent(\?|$)/i.test(prefill.url)) {
+      setManualOverride(false);
+      const kind = classifyLink(normalized);
+      if (kind === 'magnet' || /\.torrent(\?|$)/i.test(normalized)) {
         setProtocol('torrent');
-      } else if (kind === 'video' || prefill.quality) {
+      } else if (kind === 'video' || prefill.quality || isVideoSiteUrl(normalized)) {
         setProtocol('video');
         setVideoQuality(prefill.quality && prefill.quality !== 'best' ? prefill.quality : 'best');
       } else {
-        setProtocol(detectProtocol(prefill.url));
+        setProtocol(detectProtocol(normalized));
+        const guessed = extractFilename(normalized);
+        if (guessed && !guessed.startsWith('download_')) setFilename(guessed);
       }
       setVideoInfo(null);
     }
@@ -142,7 +172,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   // Read the list of available resolutions as soon as a video link is present
   useEffect(() => {
     if (!isOpen || protocol !== 'video') return;
-    const link = url.trim();
+    const link = normalizeSmartUrl(url);
     if (!/^https?:\/\//i.test(link)) {
       setVideoInfo(null);
       setVideoError('');
@@ -166,12 +196,30 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       } finally {
         if (!cancelled) setVideoProbing(false);
       }
-    }, 700);
+    }, 650);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
   }, [url, protocol, isOpen, videoCookiesBrowser, customCookies]);
+
+  // Auto-probe HTTP / BDIX / FTP / SFTP links shortly after pasting so filename, size, or BDIX folders load automatically
+  useEffect(() => {
+    if (!isOpen || !isTauriEnvironment() || isSpecial || dirLoading) return;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.length < 4) return;
+    const norm = normalizeSmartUrl(trimmed);
+    if (!/^(https?|ftp|ftps|sftp):\/\/[^/\s]{3,}/i.test(norm)) return;
+    if (lastProbedUrlRef.current === norm) return;
+
+    const timer = setTimeout(() => {
+      if (lastProbedUrlRef.current !== norm) {
+        handleProbe(norm);
+      }
+    }, 650);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, isOpen, protocol]);
 
   // Pages (not direct files) from well-known video & social sites supported by yt-dlp (1,800+ sites)
   const isVideoSiteUrl = (u: string) => {
@@ -206,6 +254,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
         password: (protocol === 'ftp' || protocol === 'ftps') ? ftpPassword : undefined,
       });
       setDirListing(listing);
+      lastProbedUrlRef.current = listing.current_url;
       setUrl(listing.current_url);
       setDirSelectedUrls(new Set());
       setDirSearch('');
@@ -217,16 +266,19 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   };
 
   // Auto-probe when URL looks complete
-  const handleProbe = async (targetUrl = url) => {
-    if (!targetUrl || targetUrl.length < 5) return;
+  const handleProbe = async (rawTarget = url) => {
+    const trimmed = (rawTarget || '').trim();
+    if (!trimmed || trimmed.length < 3) return;
+    const targetUrl = normalizeSmartUrl(trimmed);
+    lastProbedUrlRef.current = targetUrl;
     setProbeError('');
     setDirListing(null);
 
-    if (/^magnet:/i.test(targetUrl.trim()) || /\.torrent(\?|$)/i.test(targetUrl.trim())) {
+    if (/^magnet:/i.test(targetUrl) || /\.torrent(\?|$)/i.test(targetUrl) || /^[a-zA-Z]:[\\/].*\.torrent$/i.test(targetUrl)) {
       setProtocol('torrent');
       return;
     }
-    if (isVideoSiteUrl(targetUrl)) {
+    if (!manualOverride && isVideoSiteUrl(targetUrl)) {
       setProtocol('video');
       return;
     }
@@ -237,21 +289,30 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     if (isTauriEnvironment()) {
       try {
         const info = await invokeCommand<any>('probe_target_url', { url: targetUrl });
+        if (info.url && info.url !== targetUrl && !info.url.includes('********')) {
+          lastProbedUrlRef.current = info.url;
+          setUrl(info.url);
+        }
         if (info.is_magnet || info.is_torrent) {
           setProtocol('torrent');
           setFilename(info.filename || '');
           return;
         }
-        if (info.is_media_page) {
+        if (!manualOverride && info.is_media_page) {
           setProtocol('video');
           return;
         }
+        if (!manualOverride && info.protocol) {
+          setProtocol(info.protocol as DownloadProtocol);
+        }
         if (info.is_directory) {
-          await openDirectoryBrowser(targetUrl);
+          await openDirectoryBrowser(info.url || targetUrl);
           return;
         }
-        const resolvedName = info.filename || targetUrl.split('/').pop()?.split('?')[0] || 'download.dat';
-        setFilename(resolvedName);
+        const resolvedName = info.filename || extractFilename(info.url || targetUrl);
+        if (!filenameEdited || !filename.trim()) {
+          setFilename(resolvedName);
+        }
         setTotalBytes(info.total_bytes || 0);
         setSupportsRange(Boolean(info.supports_range));
         setIsResumable(Boolean(info.is_resumable));
@@ -319,11 +380,13 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim()) return;
+    const normalizedUrl = normalizeSmartUrl(url);
+    const activeProtocol = manualOverride ? protocol : inferProtocol(normalizedUrl);
 
-    if (protocol === 'torrent') {
+    if (activeProtocol === 'torrent') {
       const torrentItem: DownloadItem = {
         id: `dl-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-        url: url.trim(),
+        url: normalizedUrl,
         filename: 'Fetching torrent info...',
         directory,
         totalBytes: 0,
@@ -345,10 +408,10 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       return;
     }
 
-    if (protocol === 'video') {
+    if (activeProtocol === 'video') {
       const videoItem: DownloadItem = {
         id: `dl-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-        url: url.trim(),
+        url: normalizedUrl,
         filename: 'Fetching video info...',
         directory,
         totalBytes: 0,
@@ -377,12 +440,15 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
       return;
     }
 
-    const finalFilename = filename.trim() || 'download_' + Date.now();
+    const guessedName = extractFilename(normalizedUrl);
+    const finalFilename = filename.trim() || guessedName || ('download_' + Date.now());
     const finalBytes = totalBytes > 0 ? totalBytes : 0;
-    const effectiveSegs = finalBytes > 0 && supportsRange ? segmentsCount : 1;
+    const effectiveSegs = finalBytes > 0 && supportsRange && activeProtocol !== 'ftp' && activeProtocol !== 'ftps' && activeProtocol !== 'sftp'
+      ? segmentsCount
+      : 1;
     const finalSegments = finalBytes > 0 ? generateSegments(finalBytes, effectiveSegs) : [];
 
-    const creds: ProtocolCredentials | undefined = (protocol === 'ftp' || protocol === 'ftps' || protocol === 'sftp') ? {
+    const creds: ProtocolCredentials | undefined = (activeProtocol === 'ftp' || activeProtocol === 'ftps' || activeProtocol === 'sftp') ? {
       username: ftpUsername,
       password: ftpPassword,
       port: ftpPort,
@@ -391,15 +457,15 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
 
     const newItem: DownloadItem = {
       id: `dl-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-      url: url.trim(),
+      url: normalizedUrl,
       filename: finalFilename,
       directory,
       totalBytes: finalBytes,
       downloadedBytes: 0,
       speed: 0,
       status: startMode === 'immediate' ? 'downloading' : startMode === 'schedule' ? 'scheduled' : 'queued',
-      category,
-      protocol,
+      category: category || categorizeExtension(getFileExtension(finalFilename)),
+      protocol: activeProtocol,
       segmentsCount: effectiveSegs,
       segments: finalSegments,
       supportsRange,
@@ -434,7 +500,9 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-100">Add Download</h3>
-              <p className="text-[11px] text-slate-400">Multi-protocol engine: HTTP, HTTPS, FTP, FTPS, SFTP, and Video Streams</p>
+              <p className="text-[11px] text-slate-400">
+                Paste any link — auto-detects FTP, BDIX, HTTP/HTTPS, Torrents, Magnets & 1,800+ Video Sites
+              </p>
             </div>
           </div>
           <button
@@ -447,77 +515,110 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
 
         {/* Content Form */}
         <form onSubmit={handleSubmit} className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
-          {/* Protocol Selection Tabs */}
-          <div className="flex items-center gap-2 p-1 bg-[#0c0e14] rounded-lg border border-white/[0.06]">
-            {[
-              { id: 'https', label: 'HTTP / HTTPS' },
-              { id: 'video', label: 'Video Sites' },
-              { id: 'torrent', label: 'Torrent / Magnet' },
-              { id: 'ftp', label: 'FTP / FTPS' },
-              { id: 'sftp', label: 'SFTP (SSH)' },
-              { id: 'hls', label: 'HLS / DASH Stream' },
-            ].map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setProtocol(tab.id as any);
-                  if (tab.id === 'sftp') setFtpPort(22);
-                  else if (tab.id === 'ftp') setFtpPort(21);
-                }}
-                className={`flex-1 py-1 px-2 rounded text-[11px] font-medium transition-colors ${
-                  protocol === tab.id || (tab.id === 'hls' && (protocol === 'hls' || protocol === 'dash')) || (tab.id === 'https' && (protocol === 'http' || protocol === 'https'))
-                    ? `${accentClasses.bg} text-slate-950 font-bold shadow-xs`
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* URL Input with Probe */}
+          {/* Single Smart Auto-Detect URL Input */}
           <div>
-            <label className="text-[11px] font-medium text-slate-300 block mb-1">
-              {protocol === 'ftp' || protocol === 'ftps' 
-                ? 'FTP Server URL (e.g. ftp://host/path/file.iso)'
-                : protocol === 'sftp'
-                ? 'SFTP Path (e.g. sftp://user@host:22/remote/path.zip)'
-                : protocol === 'torrent'
-                ? 'Magnet link, .torrent link, or .torrent file'
-                : protocol === 'video'
-                ? 'Video page link (YouTube, Vimeo, X, TikTok, Instagram, Facebook...)'
-                : 'Download or Stream URL'}
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-medium text-slate-300">
+                Paste Download Link, FTP, BDIX IP, Magnet, or Video URL
+              </label>
+              <div className="flex items-center gap-2">
+                {url.trim() && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-300">
+                    {dirListing
+                      ? 'Auto: BDIX / Folder Index'
+                      : protocol === 'torrent'
+                      ? 'Auto: Torrent / Magnet'
+                      : protocol === 'video'
+                      ? 'Auto: Video / Social Site'
+                      : protocol === 'ftp' || protocol === 'ftps'
+                      ? `Auto: ${protocol.toUpperCase()} Server`
+                      : protocol === 'sftp'
+                      ? 'Auto: SFTP (SSH)'
+                      : (() => {
+                          try {
+                            const h = new URL(normalizeSmartUrl(url)).hostname;
+                            return isPrivateOrLocalHost(h) ? 'Auto: BDIX / Local HTTP' : `Auto: ${protocol.toUpperCase()}`;
+                          } catch {
+                            return `Auto: ${protocol.toUpperCase()}`;
+                          }
+                        })()}
+                  </span>
+                )}
+                <select
+                  value={manualOverride ? protocol : 'auto'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'auto') {
+                      setManualOverride(false);
+                      if (url.trim()) setProtocol(inferProtocol(url));
+                    } else {
+                      setManualOverride(true);
+                      setProtocol(val as DownloadProtocol);
+                      if (val === 'sftp') setFtpPort(22);
+                      else if (val === 'ftp' || val === 'ftps') setFtpPort(21);
+                    }
+                  }}
+                  title="Override auto-detection if needed"
+                  className="bg-[#0d1016] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                >
+                  <option value="auto">Mode: Auto-Detect</option>
+                  <option value="http">Force: Direct File / BDIX</option>
+                  <option value="ftp">Force: FTP</option>
+                  <option value="ftps">Force: FTPS</option>
+                  <option value="sftp">Force: SFTP</option>
+                  <option value="video">Force: Video Site (1,800+)</option>
+                  <option value="torrent">Force: Torrent / Magnet</option>
+                </select>
+              </div>
+            </div>
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Globe className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
-                  placeholder={protocol === 'ftp' ? 'ftp://ftp.example.com/pub/file.tar.gz' : protocol === 'torrent' ? 'magnet:?xt=urn:btih:...' : protocol === 'video' ? 'https://www.youtube.com/watch?v=...' : 'https://example.com/files/archive.zip'}
+                  autoFocus
+                  placeholder="ftp://..., 172.16.50.7/movie.mkv, magnet:..., youtube.com, instagram.com, threads.net..."
                   value={url}
                   onChange={(e) => {
-                    setUrl(e.target.value);
+                    const nextVal = e.target.value;
+                    setUrl(nextVal);
                     setProbeResult(null);
                     setProbeError('');
                     setDirListing(null);
-                    if (/^magnet:/i.test(e.target.value.trim()) || /\.torrent(\?|$)/i.test(e.target.value.trim())) setProtocol('torrent');
-                    else if (isVideoSiteUrl(e.target.value)) setProtocol('video');
+                    if (!manualOverride) {
+                      const inferred = inferProtocol(nextVal);
+                      setProtocol(inferred);
+                      if (inferred === 'sftp') setFtpPort(22);
+                      else if (inferred === 'ftp' || inferred === 'ftps') setFtpPort(21);
+                      if (!filenameEdited && inferred !== 'video' && inferred !== 'torrent') {
+                        const norm = normalizeSmartUrl(nextVal);
+                        const guessed = extractFilename(norm);
+                        if (guessed && !guessed.startsWith('download_') && guessed.includes('.')) {
+                          setFilename(guessed);
+                          setCategory(categorizeExtension(getFileExtension(guessed)));
+                        }
+                      }
+                    }
                   }}
                   className="w-full bg-[#0d1016] border border-white/[0.1] rounded pl-8 pr-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-white/30 font-mono"
                 />
               </div>
-              {protocol === 'torrent' && isTauriEnvironment() && (
+              {isTauriEnvironment() && (
                 <button
                   type="button"
                   onClick={async () => {
                     const f = await pickTorrentFile();
-                    if (f) setUrl(f);
+                    if (f) {
+                      setUrl(f);
+                      setManualOverride(false);
+                      setProtocol('torrent');
+                    }
                   }}
-                  className="px-3.5 py-2 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] rounded text-slate-200 font-medium shrink-0 transition-colors"
+                  title="Pick a .torrent file from your computer"
+                  className="px-2.5 py-2 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] rounded text-slate-200 font-medium shrink-0 transition-colors"
                 >
-                  Choose .torrent file
+                  .torrent
                 </button>
               )}
               {!isSpecial && (<button
@@ -533,7 +634,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
                 ) : (
                   <Zap className="w-3.5 h-3.5 text-cyan-400" />
                 )}
-                <span>Verify & Probe</span>
+                <span>Check</span>
               </button>)}
             </div>
           </div>
@@ -840,10 +941,10 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
               </label>
               <input
                 type="text"
-                required
-                placeholder="filename.ext"
+                placeholder="Auto-detected from link or server"
                 value={filename}
                 onChange={(e) => {
+                  setFilenameEdited(true);
                   setFilename(e.target.value);
                   const ext = getFileExtension(e.target.value);
                   setCategory(categorizeExtension(ext));
