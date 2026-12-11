@@ -56,17 +56,67 @@ export interface ParsedDashStream {
 }
 
 /**
+ * Check if host looks like a private/local/BDIX IP or localhost
+ */
+export function isPrivateOrLocalHost(host: string): boolean {
+  const lower = (host || '').toLowerCase();
+  if (lower === 'localhost' || lower.endsWith('.local') || lower.endsWith('.lan')) return true;
+  if (lower === '127.0.0.1') return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(lower)) return true;
+  const m172 = lower.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (m172) {
+    const second = parseInt(m172[1], 10);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+/**
+ * Normalizes any pasted URL, BDIX IP, FTP/SFTP link, magnet, or Windows .torrent path
+ * without forcing the user to type http:// or https://.
+ */
+export function normalizeSmartUrl(raw: string): string {
+  const t = (raw || '').trim().replace(/^["']|["']$/g, '');
+  if (!t) return '';
+
+  // Magnet links & local Windows/UNC .torrent paths should not get a web scheme
+  if (/^magnet:/i.test(t)) return t;
+  if (/^[a-zA-Z]:[\\/]/.test(t) || t.startsWith('\\\\')) return t;
+  if (!t.includes('://') && /\.torrent(\?|$)/i.test(t) && !t.includes('/')) return t;
+
+  // Already has a protocol scheme
+  if (/^(https?|ftp|ftps|sftp):\/\//i.test(t)) return t;
+
+  // Host without scheme (e.g. "172.16.50.7/Movies/a.mkv", "localhost:8080/a.zip", "ftp.example.com/a.zip", "instagram.com/...")
+  const hostPart = t.split('/')[0].split('?')[0].split('#')[0].split('@').pop() || '';
+  const hostOnly = hostPart.split(':')[0];
+  const portPart = hostPart.includes(':') ? parseInt(hostPart.split(':')[1], 10) : 0;
+
+  if (portPart === 21) return `ftp://${t}`;
+  if (portPart === 22) return `sftp://${t}`;
+  if (isPrivateOrLocalHost(hostOnly) || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostOnly)) {
+    return `http://${t}`;
+  }
+  return `https://${t}`;
+}
+
+/**
  * Detect protocol from URL string or query parameters
  */
 export function detectProtocol(url: string): DownloadProtocol {
-  const clean = url.trim().toLowerCase();
+  const normalized = normalizeSmartUrl(url);
+  const clean = normalized.trim().toLowerCase();
+  if (clean.startsWith('magnet:') || /\.torrent(\?|$)/i.test(clean) || /^[a-z]:[\\/].*\.torrent$/i.test(clean)) {
+    return 'torrent';
+  }
   if (clean.startsWith('sftp://')) return 'sftp';
   if (clean.startsWith('ftps://')) return 'ftps';
   if (clean.startsWith('ftp://')) return 'ftp';
 
   // Check URL pathname for streaming playlists
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(normalized);
     const pathname = parsed.pathname.toLowerCase();
     if (pathname.endsWith('.m3u8') || parsed.search.includes('.m3u8')) return 'hls';
     if (pathname.endsWith('.mpd') || parsed.search.includes('.mpd')) return 'dash';

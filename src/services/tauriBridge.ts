@@ -8,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { DownloadItem } from '../types/download';
 import { mapDownloadItemToRustRequest, RustDownloadRequest } from './tauriAdapter';
+import { normalizeSmartUrl } from './protocolParser';
 
 export { mapDownloadItemToRustRequest };
 export type { RustDownloadRequest };
@@ -498,17 +499,33 @@ const FILE_EXT =
 
 /** Decides whether copied text is a link NOVA should offer to download */
 export function classifyLink(text: string): LinkKind {
-  const t = (text || '').trim();
-  if (!t || t.length > 2000 || /\s/.test(t)) return null;
-  if (/^magnet:\?xt=/i.test(t)) return 'magnet';
+  const raw = (text || '').trim();
+  if (!raw || raw.length > 2000 || /\s/.test(raw)) return null;
+  if (/^magnet:\?xt=/i.test(raw)) return 'magnet';
+  if (/\.torrent(\?|$)/i.test(raw) && !raw.includes(' ')) return 'magnet';
+
+  // Support bare BDIX IP links (e.g. 172.16.50.7/movie.mp4) and scheme-less links
+  const hasScheme = /^(https?|ftp|ftps|sftp):\/\//i.test(raw);
+  const candidate = hasScheme
+    ? raw
+    : /^(\d{1,3}(\.\d{1,3}){3}|localhost)(:\d+)?(\/|$)/i.test(raw)
+    ? normalizeSmartUrl(raw)
+    : '';
+  if (!candidate) return null;
+
   try {
-    const u = new URL(t);
+    const u = new URL(candidate);
     if (!/^(https?|ftp|ftps|sftp):$/.test(u.protocol)) return null;
     if (VIDEO_SITES.test(u.hostname.toLowerCase())) {
       // only real video pages, not the home page
       return u.pathname.length > 1 || u.search.length > 1 ? 'video' : null;
     }
+    if (u.protocol === 'ftp:' || u.protocol === 'ftps:' || u.protocol === 'sftp:') {
+      return u.pathname.length > 1 ? 'file' : null;
+    }
     if (FILE_EXT.test(u.pathname)) return 'file';
+    // BDIX private IP direct file link without extension check? Offer directory/file if path is present
+    if (/^(\d{1,3}(\.\d{1,3}){3})$/.test(u.hostname) && u.pathname.length > 1) return 'file';
   } catch {
     return null;
   }

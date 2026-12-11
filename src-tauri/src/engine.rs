@@ -215,7 +215,10 @@ impl DownloadEngine {
     /// Probe server capabilities across protocols (HTTP, HTTPS, FTP, FTPS, SFTP, Magnet/.torrent, BDIX)
     /// Never invents fake file sizes or claims unsupported resume capabilities.
     pub async fn probe_url(&self, url: &str) -> Result<ProbeInfo, String> {
-        let clean = url.trim();
+        let raw_trimmed = url.trim();
+        let had_scheme = raw_trimmed.contains("://") || raw_trimmed.to_ascii_lowercase().starts_with("magnet:");
+        let normalized_input = crate::directory_browser::ensure_url_scheme(raw_trimmed);
+        let clean = normalized_input.as_str();
         let lower = clean.to_ascii_lowercase();
 
         if lower.starts_with("magnet:") {
@@ -249,6 +252,13 @@ impl DownloadEngine {
             return Err(format!("Unsupported protocol in URL: {}", mask_credentials(clean)));
         };
 
+        // For scheme-less inputs starting with "ftp." (e.g. ftp.server.com/file.zip),
+        // try HTTP/HTTPS first if auto-upgraded, then gracefully fall back to FTP if unreachable
+        let mut try_http_fallback: Option<String> = None;
+        if !had_scheme && protocol == "https" {
+            try_http_fallback = Some(format!("http://{}", raw_trimmed.trim_start_matches('/')));
+        }
+
         // 1. Handle FTP and FTPS protocols with real client probe
         if protocol == "ftp" || protocol == "ftps" {
             let clean_str = crate::directory_browser::normalize_http_url(clean);
@@ -266,10 +276,33 @@ impl DownloadEngine {
                 .map_err(|e| format!("SFTP probe task error: {}", e))?;
         }
 
-        // 3. Handle HTTP / HTTPS / BDIX protocols
-        let norm = crate::directory_browser::normalize_http_url(clean);
-        let http_client = self.client_for_url(&norm);
-        let head_res = http_client.head(&norm).send().await;
+        // 3. Handle HTTP / HTTPS / BDIX protocols (with automatic HTTP / FTP fallback when scheme was omitted)
+        let active_norm = crate::directory_browser::normalize_http_url(clean);
+        let probe_attempt = self.probe_http_or_bdix(&active_norm, protocol).await;
+        if probe_attempt.is_err() {
+            if let Some(http_alt) = try_http_fallback {
+                let http_alt_norm = crate::directory_browser::normalize_http_url(&http_alt);
+                if let Ok(info) = self.probe_http_or_bdix(&http_alt_norm, "http").await {
+                    return Ok(info);
+                }
+                if raw_trimmed.to_ascii_lowercase().starts_with("ftp.") {
+                    let ftp_alt = crate::directory_browser::normalize_http_url(&format!("ftp://{}", raw_trimmed));
+                    if let Ok(info) = tokio::task::spawn_blocking(move || Self::probe_ftp(&ftp_alt, false))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    {
+                        return Ok(info);
+                    }
+                }
+            }
+        }
+        probe_attempt
+    }
+
+    async fn probe_http_or_bdix(&self, norm: &str, protocol: &str) -> Result<ProbeInfo, String> {
+        let http_client = self.client_for_url(norm);
+        let head_res = http_client.head(norm).send().await;
 
         let (total_bytes, supports_range, mime_type, etag, disp_header, _used_get) = match head_res {
             Ok(r) if r.status().is_success() => {
@@ -301,7 +334,7 @@ impl DownloadEngine {
             _ => {
                 // If HEAD fails or is rejected by server (405 Method Not Allowed / 403 / timeout),
                 // probe with a lightweight Range GET request for byte 0: bytes=0-0
-                let mut probe_resp = http_client.get(&norm)
+                let mut probe_resp = http_client.get(norm)
                     .header(RANGE, "bytes=0-0")
                     .send()
                     .await;
@@ -309,14 +342,14 @@ impl DownloadEngine {
                 // Some BDIX/HFS servers reject Range: bytes=0-0 with 416; retry plain GET
                 if let Ok(ref r) = probe_resp {
                     if r.status().as_u16() == 416 {
-                        probe_resp = http_client.get(&norm).send().await;
+                        probe_resp = http_client.get(norm).send().await;
                     }
                 }
 
                 match probe_resp {
                     Ok(r) => {
                         if !r.status().is_success() {
-                            return Err(format!("Server returned HTTP {} for {}", r.status(), mask_credentials(&norm)));
+                            return Err(format!("Server returned HTTP {} for {}", r.status(), mask_credentials(norm)));
                         }
                         let mut bytes = 0u64;
                         let mut range = false;
@@ -352,14 +385,14 @@ impl DownloadEngine {
 
                         (bytes, range, mime, etag_val, disp, true)
                     }
-                    Err(e) => return Err(format!("Network probe failed for {}: {}", mask_credentials(&norm), e)),
+                    Err(e) => return Err(format!("Network probe failed for {}: {}", mask_credentials(norm), e)),
                 }
             }
         };
 
-        let filename = extract_filename(&norm, disp_header.as_deref());
+        let filename = extract_filename(norm, disp_header.as_deref());
         let mime_lower = mime_type.as_deref().unwrap_or("").to_ascii_lowercase();
-        let is_media_page = crate::video::is_video_page_url(&norm);
+        let is_media_page = crate::video::is_video_page_url(norm);
         let is_torrent = filename.to_ascii_lowercase().ends_with(".torrent")
             || mime_lower.contains("application/x-bittorrent")
             || mime_lower.contains("application/bittorrent");
@@ -367,7 +400,7 @@ impl DownloadEngine {
         // Detect HTML directory index (e.g. BDIX servers like http://172.16.50.7/)
         let mut is_directory = false;
         if !is_torrent && !is_media_page && (mime_lower.contains("text/html") || norm.ends_with('/')) {
-            if let Ok(resp) = http_client.get(&norm).send().await {
+            if let Ok(resp) = http_client.get(norm).send().await {
                 if resp.status().is_success() {
                     let final_u = resp.url().to_string();
                     let resp_mime = resp
@@ -398,7 +431,7 @@ impl DownloadEngine {
         }
 
         Ok(ProbeInfo {
-            url: mask_credentials(&norm),
+            url: mask_credentials(norm),
             protocol: if is_torrent { "torrent".to_string() } else { protocol.to_string() },
             filename,
             total_bytes,
@@ -1160,8 +1193,9 @@ impl DownloadEngine {
             });
         }
 
-        // Protocol dispatch: never route FTP, FTPS or SFTP through reqwest
+        // Protocol dispatch: normalize scheme-less links first, then dispatch without routing FTP/FTPS/SFTP through reqwest
         let mut req = req;
+        req.url = crate::directory_browser::normalize_http_url(&req.url);
         let lower_url = req.url.trim().to_ascii_lowercase();
         let is_ftp = lower_url.starts_with("ftp://");
         let is_ftps = lower_url.starts_with("ftps://");
@@ -1173,8 +1207,6 @@ impl DownloadEngine {
             tasks.remove(&req.id);
             return Err(format!("Unsupported protocol in URL: {}", mask_credentials(&req.url)));
         }
-
-        req.url = crate::directory_browser::normalize_http_url(&req.url);
 
         if let Some(parent) = target_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("Directory creation failed: {}", e))?;

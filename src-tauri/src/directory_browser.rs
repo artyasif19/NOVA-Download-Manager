@@ -46,8 +46,50 @@ pub fn is_private_or_local_host(host: &str) -> bool {
     false
 }
 
+pub fn ensure_url_scheme(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("magnet:")
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("ftp://")
+        || lower.starts_with("ftps://")
+        || lower.starts_with("sftp://")
+    {
+        return trimmed.to_string();
+    }
+    // Check host[:port] without scheme
+    let host_port = trimmed
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("");
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().ok()),
+        None => (host_port, None),
+    };
+    if port == Some(21) {
+        format!("ftp://{}", trimmed)
+    } else if port == Some(22) {
+        format!("sftp://{}", trimmed)
+    } else if is_private_or_local_host(host) || host.parse::<std::net::IpAddr>().is_ok() {
+        format!("http://{}", trimmed)
+    } else {
+        format!("https://{}", trimmed)
+    }
+}
+
 pub fn normalize_http_url(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let with_scheme = ensure_url_scheme(raw);
+    let trimmed = with_scheme.trim();
     // Many BDIX servers expose URLs with raw spaces
     if let Some((base, frag)) = trimmed.split_once('#') {
         format!("{}#{}", base.replace(' ', "%20"), frag)

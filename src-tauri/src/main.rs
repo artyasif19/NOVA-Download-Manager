@@ -253,7 +253,7 @@ async fn browse_remote_directory(
     username: Option<String>,
     password: Option<String>,
 ) -> Result<directory_browser::DirectoryListing, String> {
-    let clean = url.trim().to_string();
+    let clean = directory_browser::ensure_url_scheme(&url);
     let lower = clean.to_ascii_lowercase();
     if lower.starts_with("ftp://") || lower.starts_with("ftps://") {
         let norm = directory_browser::normalize_http_url(&clean);
