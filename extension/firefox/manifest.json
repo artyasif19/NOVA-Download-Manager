@@ -9,6 +9,8 @@
     "nativeMessaging",
     "storage",
     "cookies",
+    "webRequest",
+    "tabs",
     "<all_urls>"
   ],
   "background": {

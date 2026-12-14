@@ -629,13 +629,19 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                 }
                             } else if wants_video {
                                 let quality = val.get("quality").and_then(|q| q.as_str()).unwrap_or("best");
+                                let vid_title = val.get("title").and_then(|t| t.as_str()).map(|s| s.to_string());
+                                let vid_referer = val.get("referrer").or_else(|| val.get("referer")).and_then(|r| r.as_str()).map(|s| s.to_string());
+                                let vid_headers = val.get("headers").cloned();
                                 match video_mgr.app_handle() {
                                     Some(app) => {
                                         let payload = serde_json::json!({
                                             "url": url_str,
                                             "video": true,
                                             "quality": quality,
-                                            "cookies": req_cookies
+                                            "cookies": req_cookies,
+                                            "title": vid_title,
+                                            "referrer": vid_referer,
+                                            "headers": vid_headers
                                         });
                                         if dialogs::open(&app, "confirm", &payload).is_err() {
                                             // pop-up could not open: fall back to the main window
@@ -836,11 +842,17 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                     );
                     let _ = socket.write_all(resp.as_bytes()).await;
                 } else if method_line.starts_with("POST /api/video_info") {
-                    let link = serde_json::from_slice::<serde_json::Value>(&body)
-                        .ok()
-                        .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()));
+                    let req_json = serde_json::from_slice::<serde_json::Value>(&body).ok();
+                    let link = req_json.as_ref().and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()));
+                    let v_cookies = req_json.as_ref().and_then(|v| v.get("cookies").and_then(|u| u.as_str()).map(|s| s.to_string()));
+                    let v_browser = req_json.as_ref().and_then(|v| v.get("cookies_browser").and_then(|u| u.as_str()).map(|s| s.to_string()));
+                    let v_referer = req_json.as_ref().and_then(|v| v.get("referer").or_else(|| v.get("referrer")).and_then(|u| u.as_str()).map(|s| s.to_string()));
+                    let v_headers = req_json
+                        .as_ref()
+                        .and_then(|v| v.get("headers"))
+                        .and_then(|h| serde_json::from_value::<std::collections::HashMap<String, String>>(h.clone()).ok());
                     let (code, payload) = match (link, video_mgr.app_handle()) {
-                        (Some(u), Some(app)) => match video::probe_video_inner(&app, u).await {
+                        (Some(u), Some(app)) => match video::probe_video_with_options(&app, u, v_browser, v_cookies, v_headers, v_referer).await {
                             Ok(info) => ("200 OK", serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_string())),
                             Err(e) => ("422 Unprocessable Entity", serde_json::json!({ "error": e }).to_string()),
                         },

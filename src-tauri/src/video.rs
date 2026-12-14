@@ -29,6 +29,12 @@ pub struct VideoRequest {
     /// Optional raw Cookie header for authenticated sites (Instagram, Threads, X.com, Facebook, etc.)
     #[serde(default)]
     pub cookies: Option<String>,
+    #[serde(default)]
+    pub headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub referer: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +117,9 @@ impl VideoManager {
                 quality: Some(q.to_string()),
                 cookies_browser: None,
                 cookies: None,
+                headers: None,
+                referer: None,
+                title: None,
             },
         )
     }
@@ -128,6 +137,13 @@ impl VideoManager {
         let quality = req.quality.clone().unwrap_or_else(|| "best".to_string());
         let cookies_browser = req.cookies_browser.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "none").map(String::from);
         let cookies = req.cookies.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let custom_title = req.title.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let mut req_headers = req.headers.clone().unwrap_or_default();
+        if let Some(ref rf) = req.referer {
+            if !rf.trim().is_empty() && !req_headers.keys().any(|k| k.eq_ignore_ascii_case("referer")) {
+                req_headers.insert("Referer".to_string(), rf.trim().to_string());
+            }
+        }
         let directory = if req.directory.trim().is_empty() {
             default_directory()
         } else {
@@ -137,7 +153,7 @@ impl VideoManager {
         let rec = DownloadRecord {
             id: req.id.clone(),
             url: url.clone(),
-            filename: "Fetching video info...".to_string(),
+            filename: custom_title.clone().unwrap_or_else(|| "Fetching video info...".to_string()),
             directory: directory.clone(),
             total_bytes: 0,
             downloaded_bytes: 0,
@@ -157,20 +173,23 @@ impl VideoManager {
             error_message: None,
         };
         self.db.insert_download(&rec).map_err(|e| e.to_string())?;
-        if cookies_browser.is_some() || cookies.is_some() {
-            let mut hdrs = HashMap::new();
+        if cookies_browser.is_some() || cookies.is_some() || !req_headers.is_empty() || custom_title.is_some() {
+            let mut stored_hdrs = req_headers.clone();
             if let Some(ref b) = cookies_browser {
-                hdrs.insert("__cookies_browser".to_string(), b.clone());
+                stored_hdrs.insert("__cookies_browser".to_string(), b.clone());
+            }
+            if let Some(ref t) = custom_title {
+                stored_hdrs.insert("__custom_title".to_string(), t.clone());
             }
             let _ = self.db.save_secure_credentials(
                 &req.id,
                 None,
                 None,
-                if hdrs.is_empty() { None } else { Some(&hdrs) },
+                if stored_hdrs.is_empty() { None } else { Some(&stored_hdrs) },
                 cookies.as_deref(),
             );
         }
-        self.spawn_job(app, req.id.clone(), url, directory, quality, cookies_browser, cookies);
+        self.spawn_job(app, req.id.clone(), url, directory, quality, cookies_browser, cookies, req_headers, custom_title);
         Ok(req.id)
     }
 
@@ -184,16 +203,19 @@ impl VideoManager {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Download not found".to_string())?;
         let quality = rec.mime_type.clone().unwrap_or_else(|| "best".to_string());
-        let (cookies_browser, cookies) = match self.db.get_secure_credentials(id) {
-            Ok(Some(c)) => (
-                c.headers.and_then(|h| h.get("__cookies_browser").cloned()),
-                c.cookies,
-            ),
-            _ => (None, None),
+        let (cookies_browser, cookies, mut hdrs, custom_title) = match self.db.get_secure_credentials(id) {
+            Ok(Some(c)) => {
+                let mut map = c.headers.unwrap_or_default();
+                let b = map.remove("__cookies_browser");
+                let t = map.remove("__custom_title");
+                (b, c.cookies, map, t)
+            }
+            _ => (None, None, HashMap::new(), None),
         };
+        hdrs.retain(|k, _| !k.starts_with("__"));
         let _ = self.db.update_download_status(id, "downloading");
         emit_status(&app, id, "downloading");
-        self.spawn_job(app, id.to_string(), rec.url, rec.directory, quality, cookies_browser, cookies);
+        self.spawn_job(app, id.to_string(), rec.url, rec.directory, quality, cookies_browser, cookies, hdrs, custom_title);
         Ok(())
     }
 
@@ -220,6 +242,8 @@ impl VideoManager {
         quality: String,
         cookies_browser: Option<String>,
         cookies: Option<String>,
+        headers: HashMap<String, String>,
+        custom_title: Option<String>,
     ) {
         let (kill_tx, kill_rx) = oneshot::channel::<&'static str>();
         self.jobs.lock().unwrap().insert(id.clone(), kill_tx);
@@ -227,7 +251,7 @@ impl VideoManager {
         let db = self.db.clone();
         let jobs = self.jobs.clone();
         tauri::async_runtime::spawn(async move {
-            run_job(app, db, id.clone(), url, directory, quality, cookies_browser, cookies, kill_rx).await;
+            run_job(app, db, id.clone(), url, directory, quality, cookies_browser, cookies, headers, custom_title, kill_rx).await;
             jobs.lock().unwrap().remove(&id);
         });
     }
@@ -334,6 +358,8 @@ async fn run_job(
     quality: String,
     cookies_browser: Option<String>,
     cookies: Option<String>,
+    headers: HashMap<String, String>,
+    custom_title: Option<String>,
     mut kill_rx: oneshot::Receiver<&'static str>,
 ) {
     let fail = |msg: String| {
@@ -354,6 +380,18 @@ async fn run_job(
         fail(format!("Cannot create folder '{}': {}", directory, e));
         return;
     }
+
+    let safe_output_tpl = match custom_title {
+        Some(ref t) => {
+            let cleaned = crate::engine::sanitize_browser_filename(t).replace('%', "_");
+            if cleaned.is_empty() || cleaned == "download.dat" {
+                "%(title)s.%(ext)s".to_string()
+            } else {
+                format!("{}.%(ext)s", cleaned)
+            }
+        }
+        None => "%(title)s.%(ext)s".to_string(),
+    };
 
     let mut cmd = tokio::process::Command::new(&ytdlp);
     cmd.arg("--ignore-config")
@@ -377,7 +415,7 @@ async fn run_job(
         .arg("-P")
         .arg(&directory)
         .arg("-o")
-        .arg("%(title)s.%(ext)s")
+        .arg(&safe_output_tpl)
         .arg("--progress-template")
         .arg("download:NOVA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.title)s");
 
@@ -389,6 +427,11 @@ async fn run_job(
     if let Some(ref ck) = cookies {
         if !ck.trim().is_empty() {
             cmd.arg("--add-header").arg(format!("Cookie: {}", ck.trim()));
+        }
+    }
+    for (k, v) in &headers {
+        if !k.starts_with("__") && !k.eq_ignore_ascii_case("cookie") && !k.eq_ignore_ascii_case("user-agent") {
+            cmd.arg("--add-header").arg(format!("{}: {}", k, v));
         }
     }
 
@@ -658,6 +701,7 @@ pub struct VideoFormat {
     pub hdr: bool,
     pub ext: String,
     pub vcodec: String,
+    pub tbr: u64,
     pub size: u64,
     pub size_estimated: bool,
     pub has_audio: bool,
@@ -673,6 +717,8 @@ pub struct VideoInfo {
     /// Direct link of a small combined (video+audio) stream for the in-app preview player
     pub preview_url: Option<String>,
     pub best_audio_size: u64,
+    /// When HTML/JS fallback or redirect resolves an embed page to an underlying .m3u8/.mpd/.mp4 URL
+    pub resolved_url: Option<String>,
 }
 
 fn as_u64(v: &serde_json::Value) -> u64 {
@@ -681,7 +727,9 @@ fn as_u64(v: &serde_json::Value) -> u64 {
 
 fn short_codec(vcodec: &str) -> String {
     let v = vcodec.to_lowercase();
-    if v.starts_with("av01") {
+    if v.is_empty() || v == "none" {
+        "H.264".to_string()
+    } else if v.starts_with("av01") {
         "AV1".to_string()
     } else if v.starts_with("vp9") || v.starts_with("vp09") {
         "VP9".to_string()
@@ -690,40 +738,149 @@ fn short_codec(vcodec: &str) -> String {
     } else if v.starts_with("hev") || v.starts_with("hvc") || v.starts_with("h265") {
         "H.265".to_string()
     } else {
-        vcodec.split('.').next().unwrap_or("").to_uppercase()
+        vcodec.split('.').next().unwrap_or("H.264").to_uppercase()
     }
 }
 
-/// Lists every resolution a video offers (lowest to highest), with fps / HDR / size.
+/// Scans an HTML/JS embed page for direct .m3u8, .mpd, or .mp4 stream URLs when yt-dlp has no native extractor.
+async fn discover_stream_from_page(
+    page_url: &str,
+    headers: &HashMap<String, String>,
+    cookies: Option<&str>,
+) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
+        .danger_accept_invalid_certs(true)
+        .build()
+        .ok()?;
+
+    let mut req = client.get(page_url).header("Referer", page_url);
+    for (k, v) in headers {
+        if !k.starts_with("__") {
+            req = req.header(k.as_str(), v.as_str());
+        }
+    }
+    if let Some(ck) = cookies {
+        if !ck.trim().is_empty() {
+            req = req.header("Cookie", ck.trim());
+        }
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let html = resp.text().await.ok()?;
+    let unescaped = html.replace("\\/", "/").replace("&amp;", "&");
+    let base = url::Url::parse(page_url).ok()?;
+
+    for needle in [".m3u8", ".mpd", ".mp4"] {
+        let lower = unescaped.to_ascii_lowercase();
+        let mut idx = 0usize;
+        while let Some(pos) = lower[idx..].find(needle) {
+            let abs_pos = idx + pos;
+            let bytes = unescaped.as_bytes();
+            let mut start = abs_pos;
+            while start > 0 {
+                let c = bytes[start - 1];
+                if matches!(c, b'"' | b'\'' | b'(' | b' ' | b'\n' | b'\r' | b'<' | b'=' | b'`') {
+                    break;
+                }
+                start -= 1;
+            }
+            let mut end = abs_pos + needle.len();
+            while end < bytes.len() {
+                let c = bytes[end];
+                if matches!(c, b'"' | b'\'' | b')' | b' ' | b'\n' | b'\r' | b'>' | b'`' | b'\\') {
+                    break;
+                }
+                end += 1;
+            }
+            let candidate = &unescaped[start..end];
+            if candidate.starts_with("http://") || candidate.starts_with("https://") {
+                return Some(candidate.to_string());
+            } else if candidate.starts_with('/') || candidate.contains('/') {
+                if let Ok(joined) = base.join(candidate) {
+                    return Some(joined.to_string());
+                }
+            }
+            idx = abs_pos + needle.len();
+        }
+    }
+    None
+}
+
+/// Sums #EXTINF segment durations inside a child .m3u8 playlist when yt-dlp doesn't know duration from master.m3u8.
+async fn estimate_hls_duration(
+    playlist_url: &str,
+    headers: &HashMap<String, String>,
+    cookies: Option<&str>,
+) -> u64 {
+    let client = match reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(8))
+        .danger_accept_invalid_certs(true)
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return 0,
+    };
+
+    let mut req = client.get(playlist_url);
+    for (k, v) in headers {
+        if !k.starts_with("__") {
+            req = req.header(k.as_str(), v.as_str());
+        }
+    }
+    if let Some(ck) = cookies {
+        if !ck.trim().is_empty() {
+            req = req.header("Cookie", ck.trim());
+        }
+    }
+    let body = match req.send().await {
+        Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
+        _ => return 0,
+    };
+    let mut sum = 0.0f64;
+    for line in body.lines() {
+        if let Some(rest) = line.trim().strip_prefix("#EXTINF:") {
+            let num_str = rest.split(',').next().unwrap_or("").trim();
+            if let Ok(sec) = num_str.parse::<f64>() {
+                sum += sec;
+            }
+        }
+    }
+    sum.round() as u64
+}
+
+/// Lists every resolution a video offers (lowest to highest), with fps / HDR / bitrate / size.
 #[tauri::command]
 pub async fn probe_video(
     app: AppHandle,
     url: String,
     cookies_browser: Option<String>,
     cookies: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    referer: Option<String>,
 ) -> Result<VideoInfo, String> {
-    probe_video_with_options(&app, url, cookies_browser, cookies).await
+    probe_video_with_options(&app, url, cookies_browser, cookies, headers, referer).await
 }
 
 /// Same as `probe_video`, usable from the local browser-extension service too.
 pub async fn probe_video_inner(app: &AppHandle, url: String) -> Result<VideoInfo, String> {
-    probe_video_with_options(app, url, None, None).await
+    probe_video_with_options(app, url, None, None, None, None).await
 }
 
-pub async fn probe_video_with_options(
-    app: &AppHandle,
-    url: String,
-    cookies_browser: Option<String>,
-    cookies: Option<String>,
-) -> Result<VideoInfo, String> {
-    let url = url.trim().to_string();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("Please enter a full link starting with http:// or https://".to_string());
-    }
-    let ytdlp = find_tool(app, "yt-dlp.exe")
-        .ok_or_else(|| "Video downloader component (yt-dlp.exe) was not found. Please reinstall NOVA.".to_string())?;
-
-    let mut cmd = tokio::process::Command::new(&ytdlp);
+async fn run_ytdlp_json(
+    ytdlp: &Path,
+    target_url: &str,
+    cookies_browser: Option<&str>,
+    cookies: Option<&str>,
+    headers: &HashMap<String, String>,
+) -> Result<serde_json::Value, String> {
+    let mut cmd = tokio::process::Command::new(ytdlp);
     if let Some(proxy) = crate::net_config::current_proxy() {
         cmd.arg("--proxy").arg(proxy);
     }
@@ -738,19 +895,24 @@ pub async fn probe_video_with_options(
         .arg("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
         .arg("-J");
 
-    if let Some(ref browser) = cookies_browser {
-        let b = browser.trim();
+    if let Some(b) = cookies_browser {
+        let b = b.trim();
         if !b.is_empty() && b != "none" {
             cmd.arg("--cookies-from-browser").arg(b);
         }
     }
-    if let Some(ref ck) = cookies {
+    if let Some(ck) = cookies {
         if !ck.trim().is_empty() {
             cmd.arg("--add-header").arg(format!("Cookie: {}", ck.trim()));
         }
     }
+    for (k, v) in headers {
+        if !k.starts_with("__") && !k.eq_ignore_ascii_case("cookie") && !k.eq_ignore_ascii_case("user-agent") {
+            cmd.arg("--add-header").arg(format!("{}: {}", k, v));
+        }
+    }
 
-    cmd.arg(&url)
+    cmd.arg(target_url)
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -782,8 +944,56 @@ pub async fn probe_video_with_options(
         return Err(msg);
     }
 
-    let root: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("Unreadable video information: {}", e))?;
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("Unreadable video information: {}", e))
+}
+
+pub async fn probe_video_with_options(
+    app: &AppHandle,
+    url: String,
+    cookies_browser: Option<String>,
+    cookies: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    referer: Option<String>,
+) -> Result<VideoInfo, String> {
+    let url = url.trim().to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("Please enter a full link starting with http:// or https://".to_string());
+    }
+    let ytdlp = find_tool(app, "yt-dlp.exe")
+        .ok_or_else(|| "Video downloader component (yt-dlp.exe) was not found. Please reinstall NOVA.".to_string())?;
+
+    let mut hdrs = headers.unwrap_or_default();
+    if let Some(ref rf) = referer {
+        if !rf.trim().is_empty() && !hdrs.keys().any(|k| k.eq_ignore_ascii_case("referer")) {
+            hdrs.insert("Referer".to_string(), rf.trim().to_string());
+        }
+    }
+
+    let mut resolved_stream_url: Option<String> = None;
+    let root = match run_ytdlp_json(&ytdlp, &url, cookies_browser.as_deref(), cookies.as_deref(), &hdrs).await {
+        Ok(val) => val,
+        Err(first_err) => {
+            // If yt-dlp returned Unsupported URL on an embed/player page (e.g. cinesrc.st),
+            // scan the HTML/scripts for .m3u8 / .mpd / .mp4 streams and re-probe the stream!
+            let low = first_err.to_ascii_lowercase();
+            if (low.contains("unsupported url") || low.contains("no video formats")) && !url.to_ascii_lowercase().contains(".m3u8") {
+                if let Some(stream_url) = discover_stream_from_page(&url, &hdrs, cookies.as_deref()).await {
+                    let mut stream_hdrs = hdrs.clone();
+                    stream_hdrs.entry("Referer".to_string()).or_insert_with(|| url.clone());
+                    if let Ok(val) = run_ytdlp_json(&ytdlp, &stream_url, cookies_browser.as_deref(), cookies.as_deref(), &stream_hdrs).await {
+                        resolved_stream_url = Some(stream_url);
+                        val
+                    } else {
+                        return Err(first_err);
+                    }
+                } else {
+                    return Err(first_err);
+                }
+            } else {
+                return Err(first_err);
+            }
+        }
+    };
 
     let list = root
         .get("formats")
@@ -791,7 +1001,16 @@ pub async fn probe_video_with_options(
         .cloned()
         .unwrap_or_default();
 
-    let duration_total = as_u64(root.get("duration").unwrap_or(&serde_json::Value::Null));
+    let mut duration_total = as_u64(root.get("duration").unwrap_or(&serde_json::Value::Null));
+    if duration_total == 0 {
+        if let Some(first_hls_url) = list
+            .iter()
+            .filter_map(|f| f.get("url").and_then(|u| u.as_str()))
+            .find(|u| u.to_ascii_lowercase().contains(".m3u8"))
+        {
+            duration_total = estimate_hls_duration(first_hls_url, &hdrs, cookies.as_deref()).await;
+        }
+    }
 
     // One entry per (height, fps, hdr): keep the best (largest bitrate) stream of each
     let mut best: HashMap<(u32, u32, bool), (f64, VideoFormat)> = HashMap::new();
@@ -801,29 +1020,25 @@ pub async fn probe_video_with_options(
     for f in &list {
         let vcodec = f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
         let acodec = f.get("acodec").and_then(|v| v.as_str()).unwrap_or("none");
-        let has_video = vcodec != "none";
+        let height = as_u64(f.get("height").unwrap_or(&serde_json::Value::Null)) as u32;
+        let has_video = vcodec != "none" || height > 0;
         let has_audio = acodec != "none";
         let mut size = as_u64(f.get("filesize").unwrap_or(&serde_json::Value::Null))
             .max(as_u64(f.get("filesize_approx").unwrap_or(&serde_json::Value::Null)));
+        let tbr = f.get("tbr").and_then(|v| v.as_f64()).unwrap_or_else(|| {
+            f.get("vbr").and_then(|v| v.as_f64()).unwrap_or(0.0) + f.get("abr").and_then(|v| v.as_f64()).unwrap_or(0.0)
+        });
         let mut size_estimated = false;
-        if size == 0 {
-            // YouTube rarely reports exact sizes: estimate from bitrate x duration
-            let tbr_est = f.get("tbr").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            if tbr_est > 0.0 && duration_total > 0 {
-                size = (tbr_est * 1000.0 / 8.0 * duration_total as f64) as u64;
-                size_estimated = true;
-            }
+        if size == 0 && tbr > 0.0 && duration_total > 0 {
+            size = (tbr * 1000.0 / 8.0 * duration_total as f64) as u64;
+            size_estimated = true;
         }
 
         if !has_video && has_audio {
             best_audio = best_audio.max(size);
             continue;
         }
-        if !has_video {
-            continue;
-        }
-        let height = as_u64(f.get("height").unwrap_or(&serde_json::Value::Null)) as u32;
-        if height == 0 {
+        if !has_video || height == 0 {
             continue;
         }
         let protocol = f.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
@@ -835,8 +1050,7 @@ pub async fn probe_video_with_options(
         if id.is_empty() {
             continue;
         }
-        let ext = f.get("ext").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let tbr = f.get("tbr").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let ext = f.get("ext").and_then(|v| v.as_str()).unwrap_or("mp4").to_string();
 
         // preview candidate: combined stream with direct https link, up to 720p
         if has_audio && height <= 720 && protocol.starts_with("http") && ext == "mp4" {
@@ -855,6 +1069,7 @@ pub async fn probe_video_with_options(
             hdr,
             ext,
             vcodec: short_codec(vcodec),
+            tbr: tbr.round() as u64,
             size,
             size_estimated,
             has_audio,
@@ -885,10 +1100,11 @@ pub async fn probe_video_with_options(
             let u = text("uploader");
             if u.is_empty() { text("channel") } else { u }
         },
-        duration: as_u64(root.get("duration").unwrap_or(&serde_json::Value::Null)),
+        duration: duration_total,
         thumbnail: text("thumbnail"),
         formats,
         preview_url: preview.map(|(_, u)| u),
         best_audio_size: best_audio,
+        resolved_url: resolved_stream_url,
     })
 }

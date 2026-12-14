@@ -80,7 +80,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const [showCleanupMenu, setShowCleanupMenu] = useState(false);
 
   return (
-    <div className="h-12 bg-[#101319] border-b border-white/[0.07] px-3 flex items-center justify-between shrink-0 gap-3">
+    <div className="nova-liquid-topbar h-12 bg-[#101319] border-b border-white/[0.07] px-3 flex items-center justify-between shrink-0 gap-3">
       {/* Primary Actions Group */}
       <div className="flex items-center gap-1.5">
         <button

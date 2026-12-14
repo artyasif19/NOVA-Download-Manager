@@ -35,6 +35,7 @@ import {
   saveStoredCustomCategories
 } from './services/storage';
 import { getAccentClasses, formatScheduledDateTime } from './utils/formatters';
+import { applyThemeToDocument, isTranslucentTheme } from './utils/theme';
 import { startRealDownload, pauseRealDownload, cancelRealDownload } from './services/realDownloader';
 import { UpdateInfo, checkForUpdate, updateYtdlp, classifyLink, readClipboardText, fetchAllDownloads, getNativeDefaultFolder, invokeCommand, isTauriEnvironment, setAutostart, setupNativeDownloadListeners, deleteDownloadsBatch, deleteDownloadsByFilter } from './services/tauriBridge';
 import { listen } from '@tauri-apps/api/event';
@@ -317,18 +318,10 @@ export default function App() {
     setAutostart(settings.startWithWindows);
   }, [settings.startWithWindows]);
 
-  // Apply the selected theme (dark | light | glass-dark | glass-light)
+  // Apply the selected theme (dark | light | glass-* | liquid-*)
   useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute('data-theme', settings.theme || 'dark');
-    root.setAttribute('data-glass', settings.glassStyle || 'default');
-    const colors = settings.customColors && settings.customColors.length >= 3 ? settings.customColors : ['#06b6d4', '#8b5cf6', '#f43f5e'];
-    root.style.setProperty('--nova-c1', colors[0]);
-    root.style.setProperty('--nova-c2', colors[1]);
-    root.style.setProperty('--nova-c3', colors[2]);
-    if (settings.customBgImage) root.style.setProperty('--nova-bg-image', `url("${settings.customBgImage}")`);
-    else root.style.removeProperty('--nova-bg-image');
-  }, [settings.theme, settings.glassStyle, settings.customColors, settings.customBgImage]);
+    applyThemeToDocument(settings);
+  }, [settings.theme, settings.glassStyle, settings.customColors, settings.customBgImage, settings.liquidBlur]);
 
   // Sync state to storage
   useEffect(() => {
@@ -790,6 +783,9 @@ export default function App() {
             quality: item.videoQuality || 'best',
             cookies_browser: item.cookiesBrowser && item.cookiesBrowser !== 'none' ? item.cookiesBrowser : null,
             cookies: item.cookies || null,
+            headers: item.headers || null,
+            referer: item.headers?.Referer || item.headers?.referer || null,
+            title: item.filename && !item.filename.startsWith('Fetching') ? item.filename : null,
           },
         })
       : item.protocol === 'torrent'
@@ -1099,18 +1095,28 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0c0e12] text-slate-100 select-none overflow-hidden">
-      {/* Windows 11 Fluent TitleBar */}
-      <TitleBar
-        totalSpeed={totalSpeed}
-        activeCount={activeCount}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        settings={settings}
-        accentClasses={accentClasses}
-        onOpenSettings={() => setIsSettingsModalOpen(true)}
-        onOpenAbout={() => setIsAboutModalOpen(true)}
-      />
+    <div className="relative h-screen w-screen bg-[#0c0e12] text-slate-100 select-none overflow-hidden">
+      {isTranslucentTheme(settings.theme) && (
+        <div aria-hidden="true" className="nova-liquid-orbs">
+          <span className="nova-liquid-orb nova-liquid-orb-1" />
+          <span className="nova-liquid-orb nova-liquid-orb-2" />
+          <span className="nova-liquid-orb nova-liquid-orb-3" />
+        </div>
+      )}
+
+      <div className="nova-liquid-shell relative z-10 h-full w-full flex flex-col overflow-hidden">
+        {/* Windows 11 Fluent TitleBar */}
+        <TitleBar
+          totalSpeed={totalSpeed}
+          activeCount={activeCount}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          settings={settings}
+          accentClasses={accentClasses}
+          onOpenSettings={() => setIsSettingsModalOpen(true)}
+          onOpenAbout={() => setIsAboutModalOpen(true)}
+          onUpdateSettings={(newSet) => setSettings(prev => ({ ...prev, ...newSet }))}
+        />
 
       {/* IDM-Style Elevated Power Toolbar */}
       <TopToolbar
@@ -1138,7 +1144,7 @@ export default function App() {
       />
 
       {/* Main App Body Split */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="nova-liquid-main flex-1 flex overflow-hidden">
         {/* Navigation Sidebar */}
         <Sidebar
           selectedCategory={selectedCategory}
@@ -1363,6 +1369,7 @@ export default function App() {
           <span>{toastMessage}</span>
         </div>
       )}
+      </div>
     </div>
   );
 }

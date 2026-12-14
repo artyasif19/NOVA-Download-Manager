@@ -16,7 +16,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { LogicalSize } from '@tauri-apps/api/dpi';
 import { DownloadItem, AppSettings } from '../types/download';
 import { loadStoredSettings } from '../services/storage';
-import { applyThemeToDocument } from '../utils/theme';
+import { applyThemeToDocument, isTranslucentTheme } from '../utils/theme';
 import { pingQuality } from '../utils/ping';
 import { generateSegments } from '../services/downloadEngine';
 import { detectProtocol } from '../services/protocolParser';
@@ -42,9 +42,11 @@ import {
 type ConfirmData = {
   url: string;
   filename?: string;
+  title?: string;
   totalBytes?: number;
   mimeType?: string;
   referrer?: string;
+  headers?: Record<string, string>;
   cookies?: string;
   video?: boolean;
   torrent?: boolean;
@@ -193,10 +195,10 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
         if (isTorrent) {
           return;
         } else if (isVideo) {
-          const info = await probeVideo(data.url, undefined, data.cookies);
+          const info = await probeVideo(data.url, undefined, data.cookies, data.headers, data.referrer);
           if (cancelled) return;
           setVideoInfo(info);
-          setFilename(info.title || 'video');
+          setFilename(data.title || info.title || 'video');
           setQuality((q) => (q.startsWith('fmt:') && !info.formats.some((f) => 'fmt:' + f.id === q) ? 'best' : q));
         } else {
           const info: any = await invokeCommand('probe_target_url', { url: data.url });
@@ -250,10 +252,11 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
       };
     }
     if (isVideo) {
+      const targetVideoUrl = videoInfo?.resolved_url || data.url;
       return {
         id,
-        url: data.url,
-        filename: videoInfo?.title || 'Fetching video info...',
+        url: targetVideoUrl,
+        filename: data.title || videoInfo?.title || 'Fetching video info...',
         directory,
         totalBytes: 0,
         downloadedBytes: 0,
@@ -267,6 +270,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
         dateAdded: Date.now(),
         priority: 'normal',
         videoQuality: quality,
+        headers: data.headers || (data.referrer ? { Referer: data.referrer } : undefined),
         cookies: data.cookies || undefined,
       };
     }
@@ -318,7 +322,16 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
         await invokeCommand('start_torrent', { request: { id: item.id, url: item.url, directory: item.directory, cookies: item.cookies || null } });
       } else if (isVideo) {
         await invokeCommand('start_video_download', {
-          request: { id: item.id, url: item.url, directory: item.directory, quality: item.videoQuality || 'best', cookies: item.cookies || null },
+          request: {
+            id: item.id,
+            url: item.url,
+            directory: item.directory,
+            quality: item.videoQuality || 'best',
+            cookies: item.cookies || null,
+            headers: item.headers || null,
+            referer: data.referrer || null,
+            title: data.title || (videoInfo?.resolved_url && videoInfo.title) || null,
+          },
         });
       } else {
         await invokeCommand('start_download', { request: item });
@@ -383,6 +396,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
                         <option key={f.id} value={'fmt:' + f.id}>
                           {resolutionName(f.height)} {f.height}p{f.fps > 30 ? ` ${f.fps}fps` : ''}
                           {f.hdr ? ' HDR' : ''} - {f.ext.toUpperCase()} {f.vcodec}
+                          {f.tbr && f.tbr > 0 ? ` · ${f.tbr} kbps` : ''}
                           {total > 0 ? ` - ${f.size_estimated || !f.has_audio ? '~' : ''}${formatBytes(total)}` : ''}
                         </option>
                       );
@@ -867,15 +881,26 @@ export const DialogWindow: React.FC<{ kind: string; rawData: string }> = ({ kind
     return () => ro.disconnect();
   }, [kind]);
 
+  const showOrbs = isTranslucentTheme(settings.theme);
+
   return (
-    <div ref={wrapRef}>
-      {kind === 'confirm' ? (
-        <ConfirmView data={data as ConfirmData} settings={settings} />
-      ) : kind === 'progress' ? (
-        <ProgressView id={String(data.id || '')} settings={settings} />
-      ) : (
-        <div className="p-4 text-slate-300">Unknown window.</div>
+    <div ref={wrapRef} className="relative overflow-hidden">
+      {showOrbs && (
+        <div aria-hidden="true" className="nova-liquid-orbs">
+          <span className="nova-liquid-orb nova-liquid-orb-1" />
+          <span className="nova-liquid-orb nova-liquid-orb-2" />
+          <span className="nova-liquid-orb nova-liquid-orb-3" />
+        </div>
       )}
+      <div className="relative z-10">
+        {kind === 'confirm' ? (
+          <ConfirmView data={data as ConfirmData} settings={settings} />
+        ) : kind === 'progress' ? (
+          <ProgressView id={String(data.id || '')} settings={settings} />
+        ) : (
+          <div className="p-4 text-slate-300">Unknown window.</div>
+        )}
+      </div>
     </div>
   );
 };

@@ -149,10 +149,12 @@
     };
     let cache = { url: "", info: null, loading: false, error: "" };
     function loadInfo() {
-      if (!isVideoSitePage() || !/^https?:/i.test(location.href)) return;
+      if (!/^https?:/i.test(location.href)) return;
       if (cache.url === location.href && (cache.info || cache.loading)) return;
+      const v = state.target;
+      const directSrc = v ? mediaSource(v) : "";
       cache = { url: location.href, info: null, loading: true, error: "" };
-      chrome.runtime.sendMessage({ action: "video_info", url: location.href }, (res) => {
+      chrome.runtime.sendMessage({ action: "video_info", url: location.href, directSrc }, (res) => {
         cache.loading = false;
         if (chrome.runtime.lastError || !res) cache.error = "NOVA is not running. Open NOVA and try again.";
         else if (res.status === "success" && res.data && res.data.formats) cache.info = res.data;
@@ -183,10 +185,10 @@
           send();
         });
       });
-      if (!isVideoSitePage()) return;
-      addHead("All resolutions (lowest to highest)");
+      if (!/^https?:/i.test(location.href)) return;
+      addHead("All resolutions, formats & bitrates");
       if (cache.loading) {
-        const d = document.createElement("div"); d.className = "busy"; d.textContent = "Reading available resolutions..."; menu.appendChild(d);
+        const d = document.createElement("div"); d.className = "busy"; d.textContent = "Reading streams & resolutions..."; menu.appendChild(d);
       } else if (cache.error) {
         const d = document.createElement("div"); d.className = "busy"; d.textContent = cache.error; menu.appendChild(d);
       } else if (cache.info) {
@@ -194,7 +196,8 @@
         cache.info.formats.forEach((f) => {
           const total = f.size > 0 ? f.size + (f.has_audio ? 0 : audio) : 0;
           const label = resName(f.height) + "  " + f.height + "p" + (f.fps > 30 ? " " + f.fps + "fps" : "");
-          const meta = (f.ext || "").toUpperCase() + " · " + f.vcodec + (total ? " · " + fmtSize(total, f.size_estimated) : "");
+          const bps = f.tbr > 0 ? " · " + f.tbr + " kbps" : "";
+          const meta = (f.ext || "MP4").toUpperCase() + (f.vcodec ? " · " + f.vcodec : "") + bps + (total ? " · " + fmtSize(total, f.size_estimated) : "");
           const id = "fmt:" + f.id;
           addItem(label, meta, state.quality === id, () => {
             state.quality = id; // exact choice, only used for this download
@@ -242,9 +245,15 @@
       const title = (document.title || "video").replace(/[<>:"\/\\|?*]+/g, "_").trim() || "video";
 
       if (isVideoSitePage() || !direct) {
-        // Page link -> NOVA video downloader (handles YouTube etc.)
+        // Page link -> NOVA video downloader or captured HLS/DASH stream
         if (!/^https?:/i.test(location.href)) { say("Cannot download this page.", true); return; }
-        chrome.runtime.sendMessage({ action: "send_video_page", url: location.href, quality: state.quality }, onReply);
+        chrome.runtime.sendMessage({
+          action: "send_video_page",
+          url: location.href,
+          quality: state.quality,
+          pageTitle: document.title || "",
+          resolvedStreamUrl: cache.info && cache.info.resolved_url ? cache.info.resolved_url : undefined
+        }, onReply);
       } else {
         chrome.runtime.sendMessage({ action: "send_to_nova", url: src, filename: /\.(mp4|webm|mkv|mov|m4v|mp3|m4a|ogg)(\?|$)/i.test(src) ? undefined : title + ".mp4" }, onReply);
       }

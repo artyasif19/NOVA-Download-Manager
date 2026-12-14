@@ -44,6 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glassStyle: 'default',
   customColors: ['#06b6d4', '#8b5cf6', '#f43f5e'],
   customBgImage: '',
+  liquidBlur: 75,
   density: 'comfortable',
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
   autoStartNewDownloads: true,

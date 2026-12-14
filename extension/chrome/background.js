@@ -10,6 +10,169 @@ const NATIVE_HOST_NAME = "com.nova.downloadmanager";
 const RECENT_DOWNLOADS_CACHE = new Map(); // url -> timestamp (prevent duplicate loops)
 const DUP_TIMEOUT_MS = 10000;
 
+// IDM-style Network Stream Sniffer: captures .m3u8, .mpd, and progressive video URLs per tab
+const CAPTURED_STREAMS_BY_TAB = new Map(); // tabId -> Array<stream>
+const PENDING_REQ_HEADERS = new Map(); // requestId -> { referer, origin, ua }
+const KNOWN_EXTRACTOR_DOMAINS = [
+  "youtube.com", "youtu.be", "youtube-nocookie.com", "music.youtube.com",
+  "vimeo.com", "dailymotion.com", "dai.ly", "twitch.tv", "tiktok.com",
+  "instagram.com", "instagr.am", "threads.net", "threads.com",
+  "facebook.com", "fb.watch", "fb.com", "twitter.com", "x.com",
+  "reddit.com", "redd.it", "soundcloud.com", "bilibili.com", "b23.tv",
+  "rumble.com", "kick.com", "pinterest.com", "pin.it", "streamable.com",
+  "vk.com", "vkvideo.ru", "ok.ru", "bsky.app", "odysee.com", "bitchute.com"
+];
+
+function isKnownExtractorUrl(urlStr) {
+  try {
+    const h = new URL(urlStr).hostname.toLowerCase();
+    return KNOWN_EXTRACTOR_DOMAINS.some((d) => h === d || h.endsWith("." + d));
+  } catch {
+    return false;
+  }
+}
+
+function classifyMediaStream(urlStr, contentType) {
+  const lowerUrl = (urlStr || "").toLowerCase();
+  const mime = (contentType || "").toLowerCase();
+  if (lowerUrl.startsWith("http://127.0.0.1:") || lowerUrl.startsWith("chrome-extension://") || lowerUrl.startsWith("moz-extension://")) {
+    return null;
+  }
+  // Ignore individual HLS/DASH media segment chunks so we collect the master/variant manifest instead
+  if (/\.(ts|m4s|vtt|srt|key|png|jpg|jpeg|webp|gif|svg|css|js|woff2?)(\?|$)/i.test(lowerUrl)) {
+    return null;
+  }
+  if (/\.m3u8(\?|$|#)/i.test(lowerUrl) || mime.includes("mpegurl")) {
+    return "hls";
+  }
+  if (/\.mpd(\?|$|#)/i.test(lowerUrl) || mime.includes("dash+xml")) {
+    return "dash";
+  }
+  if (/\.(mp4|m4v|webm|mkv|mov)(\?|$)/i.test(lowerUrl) || mime.startsWith("video/")) {
+    return "video";
+  }
+  return null;
+}
+
+function recordCapturedStream(tabId, streamObj) {
+  if (typeof tabId !== "number" || tabId < 0 || !streamObj || !streamObj.url) return;
+  const list = CAPTURED_STREAMS_BY_TAB.get(tabId) || [];
+  const filtered = list.filter((x) => x.url !== streamObj.url);
+  filtered.push(streamObj);
+  if (filtered.length > 25) filtered.shift();
+  CAPTURED_STREAMS_BY_TAB.set(tabId, filtered);
+}
+
+function pickBestStreamForTab(tabId) {
+  const list = CAPTURED_STREAMS_BY_TAB.get(tabId);
+  if (!list || list.length === 0) return null;
+  // Rank: master HLS/DASH playlists > other HLS/DASH > progressive video, newest first
+  const score = (s) => {
+    const u = s.url.toLowerCase();
+    let sc = 0;
+    if (s.kind === "hls" || s.kind === "dash") sc += 100;
+    if (u.includes("master") || u.includes("playlist") || u.includes("index")) sc += 30;
+    if (s.contentLength && s.contentLength > 1048576) sc += 20;
+    return sc;
+  };
+  return list
+    .slice()
+    .reverse()
+    .sort((a, b) => score(b) - score(a))[0];
+}
+
+if (chrome.webRequest) {
+  const reqOpts = ["requestHeaders"];
+  try {
+    chrome.webRequest.onBeforeSendHeaders.addListener(
+      (details) => {
+        if (details.tabId < 0 || !/^https?:/i.test(details.url)) return;
+        const hdrs = details.requestHeaders || [];
+        let referer = details.initiator || details.documentUrl || "";
+        let origin = "";
+        for (const h of hdrs) {
+          const n = (h.name || "").toLowerCase();
+          if (n === "referer" && h.value) referer = h.value;
+          else if (n === "origin" && h.value) origin = h.value;
+        }
+        if (PENDING_REQ_HEADERS.size > 400) {
+          const firstKey = PENDING_REQ_HEADERS.keys().next().value;
+          PENDING_REQ_HEADERS.delete(firstKey);
+        }
+        PENDING_REQ_HEADERS.set(details.requestId, { referer, origin });
+        const quickKind = classifyMediaStream(details.url, "");
+        if (quickKind === "hls" || quickKind === "dash") {
+          recordCapturedStream(details.tabId, {
+            url: details.url,
+            kind: quickKind,
+            referer,
+            origin,
+            contentLength: 0,
+            timestamp: Date.now()
+          });
+        }
+      },
+      { urls: ["<all_urls>"] },
+      ["requestHeaders", "extraHeaders"]
+    );
+  } catch {
+    chrome.webRequest.onBeforeSendHeaders.addListener(
+      (details) => {
+        if (details.tabId < 0 || !/^https?:/i.test(details.url)) return;
+        const hdrs = details.requestHeaders || [];
+        let referer = details.initiator || details.documentUrl || "";
+        let origin = "";
+        for (const h of hdrs) {
+          const n = (h.name || "").toLowerCase();
+          if (n === "referer" && h.value) referer = h.value;
+          else if (n === "origin" && h.value) origin = h.value;
+        }
+        PENDING_REQ_HEADERS.set(details.requestId, { referer, origin });
+      },
+      { urls: ["<all_urls>"] },
+      reqOpts
+    );
+  }
+
+  chrome.webRequest.onHeadersReceived.addListener(
+    (details) => {
+      if (details.tabId < 0 || details.statusCode >= 400) return;
+      let contentType = "";
+      let contentLength = 0;
+      for (const h of details.responseHeaders || []) {
+        const n = (h.name || "").toLowerCase();
+        if (n === "content-type" && h.value) contentType = h.value;
+        else if (n === "content-length" && h.value) contentLength = parseInt(h.value, 10) || 0;
+      }
+      const kind = classifyMediaStream(details.url, contentType);
+      if (!kind) return;
+      if (kind === "video" && contentLength > 0 && contentLength < 150000) return;
+      const meta = PENDING_REQ_HEADERS.get(details.requestId) || {};
+      PENDING_REQ_HEADERS.delete(details.requestId);
+      recordCapturedStream(details.tabId, {
+        url: details.url,
+        kind,
+        mime: contentType,
+        contentLength,
+        referer: meta.referer || details.initiator || details.documentUrl || "",
+        origin: meta.origin || "",
+        timestamp: Date.now()
+      });
+    },
+    { urls: ["<all_urls>"] },
+    ["responseHeaders"]
+  );
+}
+
+if (chrome.tabs) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url) CAPTURED_STREAMS_BY_TAB.delete(tabId);
+  });
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    CAPTURED_STREAMS_BY_TAB.delete(tabId);
+  });
+}
+
 const NOVA_PORT_FIRST = 9654;
 const NOVA_PORT_LAST = 9674;
 let novaPortCache = null;
@@ -223,14 +386,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }, (result) => sendResponse(result));
     return true;
   } else if (message.action === "send_video_page") {
-    // A page link from a video site (YouTube, Instagram, Threads, X, Facebook, ...): NOVA's video downloader takes over
-    getCookiesForUrl(message.url).then((cookies) => {
+    // Prefer captured .m3u8 / .mpd / progressive stream for embed players (cinesrc.st, etc.) or direct yt-dlp page URLs
+    const tabId = sender.tab && sender.tab.id;
+    const bestStream = typeof tabId === "number" ? pickBestStreamForTab(tabId) : null;
+    const useStream = Boolean(
+      message.resolvedStreamUrl ||
+      (bestStream && (!isKnownExtractorUrl(message.url) || message.preferStream))
+    );
+    const targetUrl = message.resolvedStreamUrl || (useStream ? bestStream.url : message.url);
+    const streamReferer = (bestStream && bestStream.referer) || message.url || (sender.tab && sender.tab.url) || "";
+    const streamHeaders = {};
+    if (streamReferer) streamHeaders["Referer"] = streamReferer;
+    if (bestStream && bestStream.origin) streamHeaders["Origin"] = bestStream.origin;
+
+    getCookiesForUrl(targetUrl).then(async (cookies) => {
+      const pageCookies = cookies || (await getCookiesForUrl(message.url));
       novaSend({
         action: "can_handle",
-        url: message.url,
+        url: targetUrl,
         video: true,
         quality: message.quality || "best",
-        cookies,
+        title: message.pageTitle || (sender.tab && sender.tab.title) || "",
+        referrer: streamReferer,
+        headers: Object.keys(streamHeaders).length > 0 ? streamHeaders : undefined,
+        cookies: pageCookies,
         client: "chromium-extension",
         timestamp: Date.now()
       }).then(sendResponse);
@@ -245,8 +424,53 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }).then(sendResponse);
     return true;
   } else if (message.action === "video_info") {
-    // Resolution list (size, codec, fps, HDR) for the floating button's menu
-    novaSend({ action: "video_info", url: message.url }, 90000).then(sendResponse);
+    // Resolution & bitrate list: try page URL for native yt-dlp sites, otherwise sniffed .m3u8/.mpd stream!
+    const tabId = sender.tab && sender.tab.id;
+    const bestStream = typeof tabId === "number" ? pickBestStreamForTab(tabId) : null;
+    const directSrc = /^https?:/i.test(message.directSrc || "") && !/^blob:/i.test(message.directSrc || "") ? message.directSrc : null;
+    const probeTarget = async (urlToProbe, refUrl, origUrl) => {
+      const cookies = (await getCookiesForUrl(urlToProbe)) || (await getCookiesForUrl(message.url));
+      const hdrs = {};
+      if (refUrl) hdrs["Referer"] = refUrl;
+      if (origUrl) hdrs["Origin"] = origUrl;
+      return novaSend({
+        action: "video_info",
+        url: urlToProbe,
+        referer: refUrl || undefined,
+        headers: Object.keys(hdrs).length > 0 ? hdrs : undefined,
+        cookies
+      }, 90000);
+    };
+
+    (async () => {
+      if (bestStream && !isKnownExtractorUrl(message.url)) {
+        const res = await probeTarget(bestStream.url, bestStream.referer || message.url, bestStream.origin);
+        if (res && res.status === "success" && res.data) {
+          res.data.resolved_url = bestStream.url;
+          res.data.captured_streams = CAPTURED_STREAMS_BY_TAB.get(tabId) || [];
+          return res;
+        }
+      }
+      const primary = await probeTarget(message.url, message.url, "");
+      if (primary && primary.status === "success" && primary.data) {
+        return primary;
+      }
+      if (bestStream) {
+        const fallback = await probeTarget(bestStream.url, bestStream.referer || message.url, bestStream.origin);
+        if (fallback && fallback.status === "success" && fallback.data) {
+          fallback.data.resolved_url = bestStream.url;
+          return fallback;
+        }
+      }
+      if (directSrc && directSrc !== message.url) {
+        const fbDirect = await probeTarget(directSrc, message.url, "");
+        if (fbDirect && fbDirect.status === "success" && fbDirect.data) {
+          fbDirect.data.resolved_url = directSrc;
+          return fbDirect;
+        }
+      }
+      return primary;
+    })().then(sendResponse);
     return true;
   } else if (message.action === "check_native_status") {
     novaSend({ action: "ping" }, 3000).then((r) => {

@@ -122,7 +122,7 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
     if (!info) return;
     const item: DownloadItem = {
       id: `dl-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-      url: link.trim(),
+      url: info.resolved_url || link.trim(),
       filename: info.title || 'Fetching video info...',
       directory,
       totalBytes: 0,
@@ -139,6 +139,7 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
       videoQuality: quality,
       cookiesBrowser,
       cookies: customCookies.trim() || undefined,
+      headers: info.resolved_url ? { Referer: link.trim() } : undefined,
     };
     onAddDownload(item, true);
     setSentMsg('Download started. You can follow it in the Downloads tab.');
@@ -450,6 +451,7 @@ export const VideoSnifferLab: React.FC<VideoSnifferLabProps> = ({ settings, onAd
                     </span>
                     <span className="text-[11px] text-slate-400 font-mono shrink-0">
                       {f.ext.toUpperCase()} · {f.vcodec}
+                      {f.tbr && f.tbr > 0 ? ` · ${f.tbr} kbps` : ''}
                       {total > 0 ? ` · ${f.size_estimated || (!f.has_audio && info.best_audio_size > 0) ? '~' : ''}${formatBytes(total)}` : ''}
                     </span>
                   </button>

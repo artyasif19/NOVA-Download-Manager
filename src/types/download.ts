@@ -124,10 +124,11 @@ export interface AppSettings {
   minimizeToTray: boolean;
   autoCategorize: boolean;
   accentColor: 'cyan' | 'emerald' | 'violet' | 'amber' | 'crimson' | 'slate';
-  theme: 'dark' | 'light' | 'glass-dark' | 'glass-light';
+  theme: 'dark' | 'light' | 'glass-dark' | 'glass-light' | 'liquid-dark' | 'liquid-light';
   glassStyle: 'default' | 'aurora' | 'sunset' | 'ocean' | 'rose' | 'custom' | 'image';
   customColors: string[]; // 3 hex colours for the custom gradient
   customBgImage: string; // data URL of a custom background picture ('' = none)
+  liquidBlur?: number; // 0-100 blur/softness intensity for liquid/glass themes
   density: 'compact' | 'comfortable';
   userAgent: string;
   autoStartNewDownloads: boolean;

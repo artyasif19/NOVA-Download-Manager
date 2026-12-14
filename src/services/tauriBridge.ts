@@ -324,6 +324,7 @@ export interface VideoFormatInfo {
   hdr: boolean;
   ext: string;
   vcodec: string;
+  tbr?: number;
   size: number;
   size_estimated: boolean;
   has_audio: boolean;
@@ -337,13 +338,22 @@ export interface VideoInfo {
   formats: VideoFormatInfo[];
   preview_url: string | null;
   best_audio_size: number;
+  resolved_url?: string | null;
 }
 
-export async function probeVideo(url: string, cookiesBrowser?: string, cookies?: string): Promise<VideoInfo> {
+export async function probeVideo(
+  url: string,
+  cookiesBrowser?: string,
+  cookies?: string,
+  headers?: Record<string, string>,
+  referer?: string
+): Promise<VideoInfo> {
   return invoke<VideoInfo>('probe_video', {
     url,
     cookiesBrowser: cookiesBrowser && cookiesBrowser !== 'none' ? cookiesBrowser : null,
     cookies: cookies && cookies.trim() ? cookies.trim() : null,
+    headers: headers && Object.keys(headers).length > 0 ? headers : null,
+    referer: referer && referer.trim() ? referer.trim() : null,
   });
 }
 

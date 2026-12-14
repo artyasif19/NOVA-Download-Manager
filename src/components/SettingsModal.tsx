@@ -25,6 +25,7 @@ import {
   GraduationCap
 } from 'lucide-react';
 import { AppSettings, DownloadItem } from '../types/download';
+import { isTranslucentTheme } from '../utils/theme';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -575,10 +576,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="font-medium text-slate-200 block mb-2">App Theme</label>
                   <div className="grid grid-cols-2 gap-2">
                     {([
-                      { id: 'dark', name: 'Dark', note: 'Classic NOVA black', bg: 'linear-gradient(135deg,#0c0e12,#171b24)', fg: '#e2e8f0' },
-                      { id: 'light', name: 'Light', note: 'Clean white', bg: 'linear-gradient(135deg,#ffffff,#e6ebf4)', fg: '#0f172a' },
-                      { id: 'glass-dark', name: 'Liquid Glass Dark', note: 'Frosted glass on a glowing night gradient', bg: 'linear-gradient(135deg,#0e7490 0%,#5b21b6 55%,#9f1239 100%)', fg: '#ffffff' },
-                      { id: 'glass-light', name: 'Liquid Glass Light', note: 'Frosted glass on a soft pastel gradient', bg: 'linear-gradient(135deg,#7dd3fc 0%,#c4b5fd 55%,#fbcfe8 100%)', fg: '#0f172a' },
+                      { id: 'dark', name: 'Dark', note: 'Classic NOVA black', bg: 'linear-gradient(135deg,#0c0e12,#171b24)', fg: '#e2e8f0', blur: '6px' },
+                      { id: 'light', name: 'Light', note: 'Clean white', bg: 'linear-gradient(135deg,#ffffff,#e6ebf4)', fg: '#0f172a', blur: '6px' },
+                      { id: 'liquid-dark', name: 'Liquid Blur Dark', note: 'Extra-soft dreamy frosted glass & drifting glow', bg: 'radial-gradient(circle at 20% 25%,#22d3ee,transparent 55%),radial-gradient(circle at 80% 75%,#a855f7,transparent 55%),linear-gradient(135deg,#090d1a,#1e1b4b)', fg: '#ffffff', blur: '14px' },
+                      { id: 'liquid-light', name: 'Liquid Blur Light', note: 'Soft pastel milky blur with glowing depth', bg: 'radial-gradient(circle at 22% 25%,#7dd3fc,transparent 58%),radial-gradient(circle at 80% 78%,#f9a8d4,transparent 58%),linear-gradient(135deg,#e0f2fe,#ede9fe)', fg: '#0f172a', blur: '14px' },
+                      { id: 'glass-dark', name: 'Liquid Glass Dark', note: 'Crisp frosted glass on a night gradient', bg: 'linear-gradient(135deg,#0e7490 0%,#5b21b6 55%,#9f1239 100%)', fg: '#ffffff', blur: '8px' },
+                      { id: 'glass-light', name: 'Liquid Glass Light', note: 'Crisp frosted glass on a pastel gradient', bg: 'linear-gradient(135deg,#7dd3fc 0%,#c4b5fd 55%,#fbcfe8 100%)', fg: '#0f172a', blur: '8px' },
                     ] as const).map((t) => (
                       <button
                         key={t.id}
@@ -597,9 +600,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span
                             className="px-2.5 py-1 rounded-full"
                             style={{
-                              background: t.id.startsWith('glass') ? 'rgba(255,255,255,0.28)' : 'rgba(128,128,128,0.18)',
-                              border: '1px solid rgba(255,255,255,0.4)',
-                              backdropFilter: 'blur(6px)',
+                              background: t.id.startsWith('liquid-')
+                                ? 'rgba(255,255,255,0.34)'
+                                : t.id.startsWith('glass-')
+                                  ? 'rgba(255,255,255,0.26)'
+                                  : 'rgba(128,128,128,0.18)',
+                              border: '1px solid rgba(255,255,255,0.45)',
+                              backdropFilter: `blur(${t.blur})`,
+                              boxShadow: t.id.startsWith('liquid-') ? '0 4px 14px rgba(0,0,0,0.18)' : undefined,
                             }}
                           >
                             Aa
@@ -612,8 +620,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {(settings.theme === 'glass-dark' || settings.theme === 'glass-light') && (
+                {isTranslucentTheme(settings.theme) && (
                   <div className="pt-3 border-t border-white/[0.06] space-y-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="font-medium text-slate-200">Soft Blur Intensity</label>
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {Math.round(settings.liquidBlur ?? 75)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        step={5}
+                        value={settings.liquidBlur ?? 75}
+                        onChange={(e) => onUpdateSettings({ liquidBlur: Number(e.target.value) })}
+                        className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                      />
+                      <div className="flex justify-between text-[10px] text-slate-400 mt-1">
+                        <span>Subtle Frost</span>
+                        <span>Soft Liquid</span>
+                        <span>Ultra Dreamy Blur</span>
+                      </div>
+                    </div>
+
                     <label className="font-medium text-slate-200 block">Glass Background Style</label>
                     <div className="grid grid-cols-4 gap-2">
                       {([

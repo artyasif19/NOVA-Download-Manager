@@ -13,7 +13,8 @@ import {
   Activity, 
   SlidersHorizontal,
   FolderOpen,
-  User
+  User,
+  Droplets
 } from 'lucide-react';
 import { formatSpeed } from '../utils/formatters';
 import { AppSettings } from '../types/download';
@@ -47,7 +48,17 @@ interface TitleBarProps {
   };
   onOpenSettings: () => void;
   onOpenAbout?: () => void;
+  onUpdateSettings?: (newSettings: Partial<AppSettings>) => void;
 }
+
+const THEME_CYCLE: Array<{ id: AppSettings['theme']; label: string }> = [
+  { id: 'dark', label: 'Dark' },
+  { id: 'liquid-dark', label: 'Liquid Blur Dark' },
+  { id: 'liquid-light', label: 'Liquid Blur Light' },
+  { id: 'glass-dark', label: 'Liquid Glass Dark' },
+  { id: 'glass-light', label: 'Liquid Glass Light' },
+  { id: 'light', label: 'Light' },
+];
 
 export const TitleBar: React.FC<TitleBarProps> = ({
   totalSpeed,
@@ -58,6 +69,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   accentClasses,
   onOpenSettings,
   onOpenAbout,
+  onUpdateSettings,
 }) => {
   const [appVersion, setAppVersion] = useState('2.5');
   useEffect(() => {
@@ -112,6 +124,26 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
       {/* Right Controls & Windows Frame Buttons */}
       <div className="flex items-center gap-1.5">
+        {onUpdateSettings && (() => {
+          const curIdx = THEME_CYCLE.findIndex((t) => t.id === (settings.theme || 'dark'));
+          const curTheme = THEME_CYCLE[curIdx >= 0 ? curIdx : 0];
+          const nextTheme = THEME_CYCLE[(curIdx + 1) % THEME_CYCLE.length];
+          const isSoft = (settings.theme || '').startsWith('liquid-');
+          return (
+            <button
+              onClick={() => onUpdateSettings({ theme: nextTheme.id })}
+              title={`Theme: ${curTheme.label} (click to switch to ${nextTheme.label})`}
+              className={`p-1.5 rounded transition-colors ${
+                isSoft
+                  ? `${accentClasses.text} bg-white/[0.08] hover:bg-white/[0.14]`
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
+              }`}
+            >
+              <Droplets className="w-3.5 h-3.5" />
+            </button>
+          );
+        })()}
+
         {onOpenAbout && (
           <button
             onClick={onOpenAbout}

@@ -409,10 +409,11 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     }
 
     if (activeProtocol === 'video') {
+      const resolvedUrl = videoInfo?.resolved_url || normalizedUrl;
       const videoItem: DownloadItem = {
         id: `dl-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-        url: normalizedUrl,
-        filename: 'Fetching video info...',
+        url: resolvedUrl,
+        filename: (videoInfo?.title && videoInfo.title.trim()) || 'Fetching video info...',
         directory,
         totalBytes: 0,
         downloadedBytes: 0,
@@ -428,6 +429,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
         videoQuality,
         cookiesBrowser: videoCookiesBrowser,
         cookies: customCookies.trim() || undefined,
+        headers: videoInfo?.resolved_url ? { Referer: normalizedUrl } : undefined,
       };
       onAddDownload(videoItem, true);
       onClose();
@@ -1110,6 +1112,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
                         </span>
                         <span className="text-[11px] text-slate-400 font-mono shrink-0">
                           {f.ext.toUpperCase()} · {f.vcodec}
+                          {f.tbr && f.tbr > 0 ? ` · ${f.tbr} kbps` : ''}
                           {total > 0 ? ` · ${f.size_estimated || (!f.has_audio && videoInfo.best_audio_size > 0) ? '~' : ''}${formatBytes(total)}` : ''}
                         </span>
                       </button>

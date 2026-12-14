@@ -30,7 +30,7 @@
 }
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 3px;
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
@@ -44,6 +44,12 @@
   --accent-amber: #f59e0b;
   --accent-crimson: #f43f5e;
   --accent-slate: #94a3b8;
+  --nova-blur: 34px;
+  --nova-modal-blur: 28px;
+  --nova-orb-opacity: 0.85;
+  --nova-orb-1: rgba(6, 182, 212, 0.55);
+  --nova-orb-2: rgba(139, 92, 246, 0.5);
+  --nova-orb-3: rgba(244, 63, 94, 0.42);
 }
 
 /* Segmented progress striped animation for active chunks */
@@ -56,131 +62,135 @@
   animation: segment-pulse 1.8s ease-in-out infinite;
 }
 
+@keyframes nova-liquid-drift-1 {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(5vw, 4vh, 0) scale(1.1); }
+  100% { transform: translate3d(-3vw, 7vh, 0) scale(0.95); }
+}
+
+@keyframes nova-liquid-drift-2 {
+  0%   { transform: translate3d(0, 0, 0) scale(1.04); }
+  50%  { transform: translate3d(-6vw, 5vh, 0) scale(0.94); }
+  100% { transform: translate3d(4vw, -4vh, 0) scale(1.08); }
+}
+
+@keyframes nova-liquid-drift-3 {
+  0%   { transform: translate3d(0, 0, 0) scale(0.98); }
+  50%  { transform: translate3d(4vw, -6vh, 0) scale(1.12); }
+  100% { transform: translate3d(-5vw, 2vh, 0) scale(1); }
+}
+
 /* =====================================================================
-   NOVA THEMES  (set from Settings > Appearance, stored as data-theme)
-   dark (default) | light | glass-dark | glass-light  ("liquid glass")
-   These rules are intentionally un-layered so they beat Tailwind utilities.
+   NOVA THEMES (Settings > Appearance, stored as data-theme)
+   dark | light | glass-dark | glass-light | liquid-dark | liquid-light
+   Un-layered so theme rules override Tailwind utility backgrounds/text.
    ===================================================================== */
 
-/* ---------- Light colour mapping (light + glass-light) ---------- */
-html[data-theme="light"] [class~="bg-black/30"] { background-color:rgba(15,23,42,0.045); }
-html[data-theme="glass-light"] [class~="bg-black/30"] { background-color:rgba(15,23,42,0.045); }
-html[data-theme="light"] [class~="bg-black/40"] { background-color:rgba(15,23,42,0.06); }
-html[data-theme="glass-light"] [class~="bg-black/40"] { background-color:rgba(15,23,42,0.06); }
-html[data-theme="light"] [class~="bg-black/60"] { background-color:rgba(15,23,42,0.27); }
-html[data-theme="glass-light"] [class~="bg-black/60"] { background-color:rgba(15,23,42,0.27); }
-html[data-theme="light"] [class~="bg-black/75"] { background-color:rgba(15,23,42,0.338); }
-html[data-theme="glass-light"] [class~="bg-black/75"] { background-color:rgba(15,23,42,0.338); }
-html[data-theme="light"] [class~="bg-slate-700"] { background-color:#cbd5e1; }
-html[data-theme="glass-light"] [class~="bg-slate-700"] { background-color:#cbd5e1; }
-html[data-theme="light"] [class~="bg-slate-800"] { background-color:#e2e8f0; }
-html[data-theme="glass-light"] [class~="bg-slate-800"] { background-color:#e2e8f0; }
-html[data-theme="light"] [class~="bg-white/[0.02]"] { background-color:rgba(15,23,42,0.016); }
-html[data-theme="glass-light"] [class~="bg-white/[0.02]"] { background-color:rgba(15,23,42,0.016); }
-html[data-theme="light"] [class~="bg-white/[0.03]"] { background-color:rgba(15,23,42,0.024); }
-html[data-theme="glass-light"] [class~="bg-white/[0.03]"] { background-color:rgba(15,23,42,0.024); }
-html[data-theme="light"] [class~="bg-white/[0.04]"] { background-color:rgba(15,23,42,0.032); }
-html[data-theme="glass-light"] [class~="bg-white/[0.04]"] { background-color:rgba(15,23,42,0.032); }
-html[data-theme="light"] [class~="bg-white/[0.05]"] { background-color:rgba(15,23,42,0.04); }
-html[data-theme="glass-light"] [class~="bg-white/[0.05]"] { background-color:rgba(15,23,42,0.04); }
-html[data-theme="light"] [class~="bg-white/[0.06]"] { background-color:rgba(15,23,42,0.048); }
-html[data-theme="glass-light"] [class~="bg-white/[0.06]"] { background-color:rgba(15,23,42,0.048); }
-html[data-theme="light"] [class~="bg-white/[0.07]"] { background-color:rgba(15,23,42,0.056); }
-html[data-theme="glass-light"] [class~="bg-white/[0.07]"] { background-color:rgba(15,23,42,0.056); }
-html[data-theme="light"] [class~="bg-white/[0.08]"] { background-color:rgba(15,23,42,0.064); }
-html[data-theme="glass-light"] [class~="bg-white/[0.08]"] { background-color:rgba(15,23,42,0.064); }
-html[data-theme="light"] [class~="bg-white/[0.1]"] { background-color:rgba(15,23,42,0.08); }
-html[data-theme="glass-light"] [class~="bg-white/[0.1]"] { background-color:rgba(15,23,42,0.08); }
-html[data-theme="light"] [class~="border-[#141822]"] { border-color:rgba(15,23,42,.1); }
-html[data-theme="glass-light"] [class~="border-[#141822]"] { border-color:rgba(15,23,42,.1); }
-html[data-theme="light"] [class~="border-white/20"] { border-color:rgba(15,23,42,0.2); }
-html[data-theme="glass-light"] [class~="border-white/20"] { border-color:rgba(15,23,42,0.2); }
-html[data-theme="light"] [class~="border-white/30"] { border-color:rgba(15,23,42,0.28); }
-html[data-theme="glass-light"] [class~="border-white/30"] { border-color:rgba(15,23,42,0.28); }
-html[data-theme="light"] [class~="border-white/[0.04]"] { border-color:rgba(15,23,42,0.07); }
-html[data-theme="glass-light"] [class~="border-white/[0.04]"] { border-color:rgba(15,23,42,0.07); }
-html[data-theme="light"] [class~="border-white/[0.05]"] { border-color:rgba(15,23,42,0.07); }
-html[data-theme="glass-light"] [class~="border-white/[0.05]"] { border-color:rgba(15,23,42,0.07); }
-html[data-theme="light"] [class~="border-white/[0.06]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="glass-light"] [class~="border-white/[0.06]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="light"] [class~="border-white/[0.07]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="glass-light"] [class~="border-white/[0.07]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="light"] [class~="border-white/[0.08]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="glass-light"] [class~="border-white/[0.08]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="light"] [class~="border-white/[0.12]"] { border-color:rgba(15,23,42,0.14); }
-html[data-theme="glass-light"] [class~="border-white/[0.12]"] { border-color:rgba(15,23,42,0.14); }
-html[data-theme="light"] [class~="border-white/[0.14]"] { border-color:rgba(15,23,42,0.14); }
-html[data-theme="glass-light"] [class~="border-white/[0.14]"] { border-color:rgba(15,23,42,0.14); }
-html[data-theme="light"] [class~="border-white/[0.15]"] { border-color:rgba(15,23,42,0.14); }
-html[data-theme="glass-light"] [class~="border-white/[0.15]"] { border-color:rgba(15,23,42,0.14); }
-html[data-theme="light"] [class~="border-white/[0.1]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="glass-light"] [class~="border-white/[0.1]"] { border-color:rgba(15,23,42,0.1); }
-html[data-theme="light"] [class~="divide-white/[0.04]"] > * + * { border-color:rgba(15,23,42,.08); }
-html[data-theme="glass-light"] [class~="divide-white/[0.04]"] > * + * { border-color:rgba(15,23,42,.08); }
-html[data-theme="light"] [class~="focus:border-white/20"]:focus { border-color:rgba(15,23,42,0.2); }
-html[data-theme="glass-light"] [class~="focus:border-white/20"]:focus { border-color:rgba(15,23,42,0.2); }
-html[data-theme="light"] [class~="focus:border-white/30"]:focus { border-color:rgba(15,23,42,0.28); }
-html[data-theme="glass-light"] [class~="focus:border-white/30"]:focus { border-color:rgba(15,23,42,0.28); }
-html[data-theme="light"] [class~="hover:bg-[#141924]"]:hover { background-color:#eef2f7; }
-html[data-theme="glass-light"] [class~="hover:bg-[#141924]"]:hover { background-color:#eef2f7; }
-html[data-theme="light"] [class~="hover:bg-white/[0.02]"]:hover { background-color:rgba(15,23,42,0.016); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.02]"]:hover { background-color:rgba(15,23,42,0.016); }
-html[data-theme="light"] [class~="hover:bg-white/[0.03]"]:hover { background-color:rgba(15,23,42,0.024); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.03]"]:hover { background-color:rgba(15,23,42,0.024); }
-html[data-theme="light"] [class~="hover:bg-white/[0.04]"]:hover { background-color:rgba(15,23,42,0.032); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.04]"]:hover { background-color:rgba(15,23,42,0.032); }
-html[data-theme="light"] [class~="hover:bg-white/[0.05]"]:hover { background-color:rgba(15,23,42,0.04); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.05]"]:hover { background-color:rgba(15,23,42,0.04); }
-html[data-theme="light"] [class~="hover:bg-white/[0.06]"]:hover { background-color:rgba(15,23,42,0.048); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.06]"]:hover { background-color:rgba(15,23,42,0.048); }
-html[data-theme="light"] [class~="hover:bg-white/[0.07]"]:hover { background-color:rgba(15,23,42,0.056); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.07]"]:hover { background-color:rgba(15,23,42,0.056); }
-html[data-theme="light"] [class~="hover:bg-white/[0.08]"]:hover { background-color:rgba(15,23,42,0.064); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.08]"]:hover { background-color:rgba(15,23,42,0.064); }
-html[data-theme="light"] [class~="hover:bg-white/[0.12]"]:hover { background-color:rgba(15,23,42,0.096); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.12]"]:hover { background-color:rgba(15,23,42,0.096); }
-html[data-theme="light"] [class~="hover:bg-white/[0.15]"]:hover { background-color:rgba(15,23,42,0.12); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.15]"]:hover { background-color:rgba(15,23,42,0.12); }
-html[data-theme="light"] [class~="hover:bg-white/[0.1]"]:hover { background-color:rgba(15,23,42,0.08); }
-html[data-theme="glass-light"] [class~="hover:bg-white/[0.1]"]:hover { background-color:rgba(15,23,42,0.08); }
-html[data-theme="light"] [class~="hover:border-white/20"]:hover { border-color:rgba(15,23,42,0.2); }
-html[data-theme="glass-light"] [class~="hover:border-white/20"]:hover { border-color:rgba(15,23,42,0.2); }
-html[data-theme="light"] [class~="hover:text-slate-200"]:hover { color:#020617; }
-html[data-theme="glass-light"] [class~="hover:text-slate-200"]:hover { color:#020617; }
-html[data-theme="light"] [class~="hover:text-slate-300"]:hover { color:#0f172a; }
-html[data-theme="glass-light"] [class~="hover:text-slate-300"]:hover { color:#0f172a; }
-html[data-theme="light"] [class~="hover:text-white"]:hover { color:#020617; }
-html[data-theme="glass-light"] [class~="hover:text-white"]:hover { color:#020617; }
-html[data-theme="light"] [class~="placeholder:text-slate-400"]::placeholder { color:#94a3b8; }
-html[data-theme="glass-light"] [class~="placeholder:text-slate-400"]::placeholder { color:#94a3b8; }
-html[data-theme="light"] [class~="placeholder:text-slate-500"]::placeholder { color:#94a3b8; }
-html[data-theme="glass-light"] [class~="placeholder:text-slate-500"]::placeholder { color:#94a3b8; }
-html[data-theme="light"] [class~="text-slate-100"] { color:#0f172a; }
-html[data-theme="glass-light"] [class~="text-slate-100"] { color:#0f172a; }
-html[data-theme="light"] [class~="text-slate-200"] { color:#1e293b; }
-html[data-theme="glass-light"] [class~="text-slate-200"] { color:#1e293b; }
-html[data-theme="light"] [class~="text-slate-300"] { color:#334155; }
-html[data-theme="glass-light"] [class~="text-slate-300"] { color:#334155; }
-html[data-theme="light"] [class~="text-slate-400"] { color:#475569; }
-html[data-theme="glass-light"] [class~="text-slate-400"] { color:#475569; }
-html[data-theme="light"] [class~="text-slate-500"] { color:#64748b; }
-html[data-theme="glass-light"] [class~="text-slate-500"] { color:#64748b; }
-html[data-theme="light"] [class~="text-white"] { color:#0f172a; }
-html[data-theme="glass-light"] [class~="text-white"] { color:#0f172a; }
+/* ---------- Light colour mapping (light + glass-light + liquid-light) ---------- */
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-black/20"] { background-color: rgba(15, 23, 42, 0.035); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-black/30"] { background-color: rgba(15, 23, 42, 0.045); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-black/40"] { background-color: rgba(15, 23, 42, 0.06); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-black/60"] { background-color: rgba(15, 23, 42, 0.24); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-black/70"] { background-color: rgba(15, 23, 42, 0.28); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-black/75"] { background-color: rgba(15, 23, 42, 0.30); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-slate-700"] { background-color: #cbd5e1; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-slate-800"] { background-color: #e2e8f0; }
+
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.02]"] { background-color: rgba(15, 23, 42, 0.018); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.03]"] { background-color: rgba(15, 23, 42, 0.026); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.04]"] { background-color: rgba(15, 23, 42, 0.035); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.05]"] { background-color: rgba(15, 23, 42, 0.045); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.06]"] { background-color: rgba(15, 23, 42, 0.055); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.07]"] { background-color: rgba(15, 23, 42, 0.064); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.08]"] { background-color: rgba(15, 23, 42, 0.074); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="bg-white/[0.1]"]  { background-color: rgba(15, 23, 42, 0.088); }
+
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-[#141822]"] { border-color: rgba(15, 23, 42, 0.1); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/20"] { border-color: rgba(15, 23, 42, 0.2); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/30"] { border-color: rgba(15, 23, 42, 0.28); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.04]"] { border-color: rgba(15, 23, 42, 0.07); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.05]"] { border-color: rgba(15, 23, 42, 0.07); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.06]"] { border-color: rgba(15, 23, 42, 0.1); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.07]"] { border-color: rgba(15, 23, 42, 0.1); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.08]"] { border-color: rgba(15, 23, 42, 0.1); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.12]"] { border-color: rgba(15, 23, 42, 0.14); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.14]"] { border-color: rgba(15, 23, 42, 0.14); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.15]"] { border-color: rgba(15, 23, 42, 0.14); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="border-white/[0.1]"]  { border-color: rgba(15, 23, 42, 0.1); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="divide-white/[0.04]"] > * + * { border-color: rgba(15, 23, 42, 0.08); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="focus:border-white/20"]:focus { border-color: rgba(15, 23, 42, 0.2); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="focus:border-white/30"]:focus { border-color: rgba(15, 23, 42, 0.28); }
+
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-[#141924]"]:hover { background-color: #eef2f7; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.02]"]:hover { background-color: rgba(15, 23, 42, 0.02); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.03]"]:hover { background-color: rgba(15, 23, 42, 0.03); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.04]"]:hover { background-color: rgba(15, 23, 42, 0.038); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.05]"]:hover { background-color: rgba(15, 23, 42, 0.048); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.06]"]:hover { background-color: rgba(15, 23, 42, 0.058); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.07]"]:hover { background-color: rgba(15, 23, 42, 0.068); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.08]"]:hover { background-color: rgba(15, 23, 42, 0.078); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.12]"]:hover { background-color: rgba(15, 23, 42, 0.105); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.15]"]:hover { background-color: rgba(15, 23, 42, 0.13); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:bg-white/[0.1]"]:hover  { background-color: rgba(15, 23, 42, 0.09); }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:border-white/20"]:hover { border-color: rgba(15, 23, 42, 0.2); }
+
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-slate-200"]:hover { color: #020617; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-slate-300"]:hover { color: #0f172a; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-white"]:hover { color: #020617; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="placeholder:text-slate-400"]::placeholder { color: #94a3b8; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="placeholder:text-slate-500"]::placeholder { color: #94a3b8; }
+
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-slate-100"] { color: #0f172a; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-slate-200"] { color: #1e293b; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-slate-300"] { color: #334155; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-slate-400"] { color: #475569; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-slate-500"] { color: #64748b; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-white"]     { color: #0f172a; }
 
 @layer base {
-  html[data-theme="light"] *, html[data-theme="glass-light"] * { border-color: rgba(15, 23, 42, 0.12); }
+  :is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) * {
+    border-color: rgba(15, 23, 42, 0.12);
+  }
 }
-html[data-theme="light"] ::-webkit-scrollbar-thumb, html[data-theme="glass-light"] ::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.22); }
-html[data-theme="light"] ::-webkit-scrollbar-thumb:hover, html[data-theme="glass-light"] ::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.38); }
-html[data-theme="light"] body, html[data-theme="glass-light"] body { color: #0f172a; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.22);
+}
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.38);
+}
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) body {
+  color: #0f172a;
+}
+
+/* Accent text colours: darker shades for readability on light surfaces */
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-amber-300"]:hover { color: #d97706; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-amber-400"]:hover { color: #d97706; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-cyan-400"]:hover { color: #0891b2; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-emerald-400"]:hover { color: #059669; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-rose-300"]:hover { color: #e11d48; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="hover:text-rose-400"]:hover { color: #e11d48; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-amber-300"] { color: #d97706; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-amber-400"] { color: #d97706; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-blue-400"] { color: #2563eb; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-cyan-300"] { color: #0891b2; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-cyan-400"] { color: #0891b2; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-emerald-300"] { color: #059669; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-emerald-400"] { color: #059669; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-orange-300"] { color: #ea580c; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-orange-400"] { color: #ea580c; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-pink-400"] { color: #db2777; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-purple-400"] { color: #9333ea; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-rose-300"] { color: #e11d48; }
+:is(html[data-theme="light"], html[data-theme="glass-light"], html[data-theme="liquid-light"]) [class~="text-rose-400"] { color: #e11d48; }
 
 /* ---------- Light (solid) ---------- */
+html[data-theme="light"] [class~="bg-[#0a0c11]"],
 html[data-theme="light"] [class~="bg-[#0a0d11]"],
 html[data-theme="light"] [class~="bg-[#0b0e14]"],
 html[data-theme="light"] [class~="bg-[#0c0e12]"],
 html[data-theme="light"] [class~="bg-[#0c0e13]"],
 html[data-theme="light"] [class~="bg-[#0c0e14]"] { background-color: #eaeef5; }
+
 html[data-theme="light"] [class~="bg-[#0c0f15]"],
 html[data-theme="light"] [class~="bg-[#0d1016]"],
 html[data-theme="light"] [class~="bg-[#0d1017]"],
@@ -198,177 +208,341 @@ html[data-theme="light"] [class~="bg-[#141820]"],
 html[data-theme="light"] [class~="bg-[#141821]"],
 html[data-theme="light"] [class~="bg-[#141822]"],
 html[data-theme="light"] [class~="bg-[#151922]"],
+html[data-theme="light"] [class~="bg-[#151a24]"],
 html[data-theme="light"] [class~="bg-[#161a22]"],
 html[data-theme="light"] [class~="bg-[#161a24]"],
 html[data-theme="light"] [class~="bg-[#171b24]"],
 html[data-theme="light"] [class~="bg-[#181115]"],
 html[data-theme="light"] [class~="bg-[#1b2230]"] { background-color: #ffffff; }
-/* ---------- Liquid glass: shared ---------- */
-html[data-theme="glass-dark"] [class~="bg-[#0a0d11]"],
-html[data-theme="glass-dark"] [class~="bg-[#0b0e14]"],
-html[data-theme="glass-dark"] [class~="bg-[#0c0e12]"],
-html[data-theme="glass-dark"] [class~="bg-[#0c0e13]"],
-html[data-theme="glass-dark"] [class~="bg-[#0c0e14]"],
-html[data-theme="glass-light"] [class~="bg-[#0a0d11]"],
-html[data-theme="glass-light"] [class~="bg-[#0b0e14]"],
-html[data-theme="glass-light"] [class~="bg-[#0c0e12]"],
-html[data-theme="glass-light"] [class~="bg-[#0c0e13]"],
-html[data-theme="glass-light"] [class~="bg-[#0c0e14]"] { background-color: transparent; }
 
-html[data-theme="glass-dark"], html[data-theme="glass-light"] { background-attachment: fixed; background-repeat: no-repeat; min-height: 100%; }
-html[data-theme="glass-dark"] body, html[data-theme="glass-light"] body { background: transparent; }
+/* =====================================================================
+   SHARED LIQUID / GLASS FOUNDATION
+   ===================================================================== */
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="bg-[#0a0c11]"],
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="bg-[#0a0d11]"],
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="bg-[#0b0e14]"],
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="bg-[#0c0e12]"],
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="bg-[#0c0e13]"],
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="bg-[#0c0e14]"] {
+  background-color: transparent;
+}
 
-/* ---------- Liquid glass: dark ---------- */
-html[data-theme="glass-dark"] {
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) {
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  min-height: 100%;
+}
+:is(html[data-theme="glass-dark"], html[data-theme="glass-light"], html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) body {
+  background: transparent;
+}
+
+/* Modal backdrop scrims become soft blurry frosted veils in glass & liquid themes */
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"]) :is([class~="bg-black/75"], [class~="bg-black/70"], [class~="bg-black/60"]) {
+  background-color: rgba(6, 10, 22, 0.42);
+  backdrop-filter: blur(var(--nova-modal-blur, 28px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--nova-modal-blur, 28px)) saturate(160%);
+}
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"]) :is([class~="bg-black/75"], [class~="bg-black/70"], [class~="bg-black/60"]) {
+  background-color: rgba(235, 242, 255, 0.34);
+  backdrop-filter: blur(var(--nova-modal-blur, 28px)) saturate(165%) brightness(1.04);
+  -webkit-backdrop-filter: blur(var(--nova-modal-blur, 28px)) saturate(165%) brightness(1.04);
+}
+
+/* Ambient softly-blurred liquid orbs rendered behind translucent panes */
+.nova-liquid-orbs {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  opacity: var(--nova-orb-opacity, 0.85);
+}
+.nova-liquid-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(88px);
+  will-change: transform;
+}
+.nova-liquid-orb-1 {
+  width: 44vw;
+  height: 44vw;
+  min-width: 320px;
+  min-height: 320px;
+  top: -12%;
+  left: -8%;
+  background: radial-gradient(circle at center, var(--nova-orb-1), transparent 72%);
+  animation: nova-liquid-drift-1 22s ease-in-out infinite alternate;
+}
+.nova-liquid-orb-2 {
+  width: 46vw;
+  height: 46vw;
+  min-width: 340px;
+  min-height: 340px;
+  top: 12%;
+  right: -12%;
+  background: radial-gradient(circle at center, var(--nova-orb-2), transparent 72%);
+  animation: nova-liquid-drift-2 27s ease-in-out infinite alternate;
+}
+.nova-liquid-orb-3 {
+  width: 48vw;
+  height: 48vw;
+  min-width: 340px;
+  min-height: 340px;
+  bottom: -18%;
+  left: 24%;
+  background: radial-gradient(circle at center, var(--nova-orb-3), transparent 72%);
+  animation: nova-liquid-drift-3 24s ease-in-out infinite alternate;
+}
+html[data-theme^="glass-"] .nova-liquid-orbs {
+  opacity: calc(var(--nova-orb-opacity, 0.85) * 0.55);
+}
+html[data-glass="image"] .nova-liquid-orbs {
+  opacity: 0.16;
+}
+
+/* Orb palette overrides per Glass Background Style */
+html[data-glass="aurora"] {
+  --nova-orb-1: rgba(16, 185, 129, 0.56);
+  --nova-orb-2: rgba(6, 182, 212, 0.50);
+  --nova-orb-3: rgba(99, 102, 241, 0.44);
+}
+html[data-glass="sunset"] {
+  --nova-orb-1: rgba(251, 146, 60, 0.56);
+  --nova-orb-2: rgba(244, 63, 94, 0.50);
+  --nova-orb-3: rgba(168, 85, 247, 0.44);
+}
+html[data-glass="ocean"] {
+  --nova-orb-1: rgba(14, 165, 233, 0.56);
+  --nova-orb-2: rgba(37, 99, 235, 0.50);
+  --nova-orb-3: rgba(20, 184, 166, 0.44);
+}
+html[data-glass="rose"] {
+  --nova-orb-1: rgba(244, 114, 182, 0.56);
+  --nova-orb-2: rgba(168, 85, 247, 0.50);
+  --nova-orb-3: rgba(251, 191, 36, 0.40);
+}
+html[data-glass="custom"] {
+  --nova-orb-1: color-mix(in srgb, var(--nova-c1, #06b6d4) 58%, transparent);
+  --nova-orb-2: color-mix(in srgb, var(--nova-c2, #8b5cf6) 54%, transparent);
+  --nova-orb-3: color-mix(in srgb, var(--nova-c3, #f43f5e) 48%, transparent);
+}
+
+/* ---------- Liquid Glass Dark & Soft Liquid Blur Dark ---------- */
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"]) {
   background-color: #05070d;
   background-image:
-    radial-gradient(900px 620px at 8% 6%, rgba(6, 182, 212, 0.38), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(139, 92, 246, 0.34), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(244, 63, 94, 0.26), transparent 62%),
+    radial-gradient(900px 620px at 8% 6%, rgba(6, 182, 212, 0.36), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(139, 92, 246, 0.32), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(244, 63, 94, 0.24), transparent 62%),
     radial-gradient(600px 500px at 30% 60%, rgba(16, 185, 129, 0.14), transparent 65%);
 }
-html[data-theme="glass-dark"] [class~="bg-[#0c0f15]"],
-html[data-theme="glass-dark"] [class~="bg-[#0d1016]"],
-html[data-theme="glass-dark"] [class~="bg-[#0d1017]"],
-html[data-theme="glass-dark"] [class~="bg-[#0e1117]"],
-html[data-theme="glass-dark"] [class~="bg-[#0e1118]"],
-html[data-theme="glass-dark"] [class~="bg-[#0e1219]"],
-html[data-theme="glass-dark"] [class~="bg-[#101319]"],
-html[data-theme="glass-dark"] [class~="bg-[#11141c]"],
-html[data-theme="glass-dark"] [class~="bg-[#11141d]"],
-html[data-theme="glass-dark"] [class~="bg-[#11141e]"],
-html[data-theme="glass-dark"] [class~="bg-[#12161f]"],
-html[data-theme="glass-dark"] [class~="bg-[#121620]"],
-html[data-theme="glass-dark"] [class~="bg-[#13161f]"],
-html[data-theme="glass-dark"] [class~="bg-[#141820]"],
-html[data-theme="glass-dark"] [class~="bg-[#141821]"],
-html[data-theme="glass-dark"] [class~="bg-[#141822]"],
-html[data-theme="glass-dark"] [class~="bg-[#151922]"],
-html[data-theme="glass-dark"] [class~="bg-[#161a22]"],
-html[data-theme="glass-dark"] [class~="bg-[#161a24]"],
-html[data-theme="glass-dark"] [class~="bg-[#171b24]"],
-html[data-theme="glass-dark"] [class~="bg-[#181115]"],
-html[data-theme="glass-dark"] [class~="bg-[#1b2230]"] {
+
+html[data-theme="glass-dark"] :is(
+  [class~="bg-[#0c0f15]"], [class~="bg-[#0d1016]"], [class~="bg-[#0d1017]"],
+  [class~="bg-[#0e1117]"], [class~="bg-[#0e1118]"], [class~="bg-[#0e1219]"],
+  [class~="bg-[#101319]"], [class~="bg-[#11141c]"], [class~="bg-[#11141d]"],
+  [class~="bg-[#11141e]"], [class~="bg-[#12161f]"], [class~="bg-[#121620]"],
+  [class~="bg-[#13161f]"], [class~="bg-[#141820]"], [class~="bg-[#141821]"],
+  [class~="bg-[#141822]"], [class~="bg-[#151922]"], [class~="bg-[#151a24]"],
+  [class~="bg-[#161a22]"], [class~="bg-[#161a24]"], [class~="bg-[#171b24]"],
+  [class~="bg-[#181115]"], [class~="bg-[#1b2230]"]
+) {
   background-color: rgba(20, 26, 40, 0.52);
-  backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(var(--nova-blur, 28px)) saturate(175%);
+  -webkit-backdrop-filter: blur(var(--nova-blur, 28px)) saturate(175%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.04), 0 10px 34px rgba(0, 0, 0, 0.32);
   border-color: rgba(255, 255, 255, 0.14);
 }
-/* ---------- Liquid glass: light ---------- */
-html[data-theme="glass-light"] {
+
+/* ---------- Liquid Glass Light & Soft Liquid Blur Light ---------- */
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"]) {
   background-color: #eef2fb;
   background-image:
-    radial-gradient(900px 620px at 6% 4%, rgba(56, 189, 248, 0.55), transparent 62%),
-    radial-gradient(820px 600px at 98% 10%, rgba(167, 139, 250, 0.5), transparent 62%),
-    radial-gradient(900px 700px at 60% 108%, rgba(251, 146, 180, 0.45), transparent 62%),
-    radial-gradient(600px 500px at 28% 62%, rgba(110, 231, 183, 0.32), transparent 65%);
+    radial-gradient(900px 620px at 6% 4%, rgba(56, 189, 248, 0.52), transparent 62%),
+    radial-gradient(820px 600px at 98% 10%, rgba(167, 139, 250, 0.48), transparent 62%),
+    radial-gradient(900px 700px at 60% 108%, rgba(251, 146, 180, 0.42), transparent 62%),
+    radial-gradient(600px 500px at 28% 62%, rgba(110, 231, 183, 0.30), transparent 65%);
 }
-html[data-theme="glass-light"] [class~="bg-[#0c0f15]"],
-html[data-theme="glass-light"] [class~="bg-[#0d1016]"],
-html[data-theme="glass-light"] [class~="bg-[#0d1017]"],
-html[data-theme="glass-light"] [class~="bg-[#0e1117]"],
-html[data-theme="glass-light"] [class~="bg-[#0e1118]"],
-html[data-theme="glass-light"] [class~="bg-[#0e1219]"],
-html[data-theme="glass-light"] [class~="bg-[#101319]"],
-html[data-theme="glass-light"] [class~="bg-[#11141c]"],
-html[data-theme="glass-light"] [class~="bg-[#11141d]"],
-html[data-theme="glass-light"] [class~="bg-[#11141e]"],
-html[data-theme="glass-light"] [class~="bg-[#12161f]"],
-html[data-theme="glass-light"] [class~="bg-[#121620]"],
-html[data-theme="glass-light"] [class~="bg-[#13161f]"],
-html[data-theme="glass-light"] [class~="bg-[#141820]"],
-html[data-theme="glass-light"] [class~="bg-[#141821]"],
-html[data-theme="glass-light"] [class~="bg-[#141822]"],
-html[data-theme="glass-light"] [class~="bg-[#151922]"],
-html[data-theme="glass-light"] [class~="bg-[#161a22]"],
-html[data-theme="glass-light"] [class~="bg-[#161a24]"],
-html[data-theme="glass-light"] [class~="bg-[#171b24]"],
-html[data-theme="glass-light"] [class~="bg-[#181115]"],
-html[data-theme="glass-light"] [class~="bg-[#1b2230]"] {
+
+html[data-theme="glass-light"] :is(
+  [class~="bg-[#0c0f15]"], [class~="bg-[#0d1016]"], [class~="bg-[#0d1017]"],
+  [class~="bg-[#0e1117]"], [class~="bg-[#0e1118]"], [class~="bg-[#0e1219]"],
+  [class~="bg-[#101319]"], [class~="bg-[#11141c]"], [class~="bg-[#11141d]"],
+  [class~="bg-[#11141e]"], [class~="bg-[#12161f]"], [class~="bg-[#121620]"],
+  [class~="bg-[#13161f]"], [class~="bg-[#141820]"], [class~="bg-[#141821]"],
+  [class~="bg-[#141822]"], [class~="bg-[#151922]"], [class~="bg-[#151a24]"],
+  [class~="bg-[#161a22]"], [class~="bg-[#161a24]"], [class~="bg-[#171b24]"],
+  [class~="bg-[#181115]"], [class~="bg-[#1b2230]"]
+) {
   background-color: rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(26px) saturate(170%); -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(var(--nova-blur, 28px)) saturate(175%);
+  -webkit-backdrop-filter: blur(var(--nova-blur, 28px)) saturate(175%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(255, 255, 255, 0.25), 0 10px 30px rgba(31, 41, 80, 0.14);
   border-color: rgba(255, 255, 255, 0.75);
 }
-/* Accent text colours: darker shades for readability on light surfaces */
-html[data-theme="light"] [class~="hover:text-amber-300"]:hover { color: #d97706; }
-html[data-theme="glass-light"] [class~="hover:text-amber-300"]:hover { color: #d97706; }
-html[data-theme="light"] [class~="hover:text-amber-400"]:hover { color: #d97706; }
-html[data-theme="glass-light"] [class~="hover:text-amber-400"]:hover { color: #d97706; }
-html[data-theme="light"] [class~="hover:text-cyan-400"]:hover { color: #0891b2; }
-html[data-theme="glass-light"] [class~="hover:text-cyan-400"]:hover { color: #0891b2; }
-html[data-theme="light"] [class~="hover:text-emerald-400"]:hover { color: #059669; }
-html[data-theme="glass-light"] [class~="hover:text-emerald-400"]:hover { color: #059669; }
-html[data-theme="light"] [class~="hover:text-rose-300"]:hover { color: #e11d48; }
-html[data-theme="glass-light"] [class~="hover:text-rose-300"]:hover { color: #e11d48; }
-html[data-theme="light"] [class~="hover:text-rose-400"]:hover { color: #e11d48; }
-html[data-theme="glass-light"] [class~="hover:text-rose-400"]:hover { color: #e11d48; }
-html[data-theme="light"] [class~="text-amber-300"] { color: #d97706; }
-html[data-theme="glass-light"] [class~="text-amber-300"] { color: #d97706; }
-html[data-theme="light"] [class~="text-amber-400"] { color: #d97706; }
-html[data-theme="glass-light"] [class~="text-amber-400"] { color: #d97706; }
-html[data-theme="light"] [class~="text-blue-400"] { color: #2563eb; }
-html[data-theme="glass-light"] [class~="text-blue-400"] { color: #2563eb; }
-html[data-theme="light"] [class~="text-cyan-300"] { color: #0891b2; }
-html[data-theme="glass-light"] [class~="text-cyan-300"] { color: #0891b2; }
-html[data-theme="light"] [class~="text-cyan-400"] { color: #0891b2; }
-html[data-theme="glass-light"] [class~="text-cyan-400"] { color: #0891b2; }
-html[data-theme="light"] [class~="text-emerald-300"] { color: #059669; }
-html[data-theme="glass-light"] [class~="text-emerald-300"] { color: #059669; }
-html[data-theme="light"] [class~="text-emerald-400"] { color: #059669; }
-html[data-theme="glass-light"] [class~="text-emerald-400"] { color: #059669; }
-html[data-theme="light"] [class~="text-orange-300"] { color: #ea580c; }
-html[data-theme="glass-light"] [class~="text-orange-300"] { color: #ea580c; }
-html[data-theme="light"] [class~="text-orange-400"] { color: #ea580c; }
-html[data-theme="glass-light"] [class~="text-orange-400"] { color: #ea580c; }
-html[data-theme="light"] [class~="text-pink-400"] { color: #db2777; }
-html[data-theme="glass-light"] [class~="text-pink-400"] { color: #db2777; }
-html[data-theme="light"] [class~="text-purple-400"] { color: #9333ea; }
-html[data-theme="glass-light"] [class~="text-purple-400"] { color: #9333ea; }
-html[data-theme="light"] [class~="text-rose-300"] { color: #e11d48; }
-html[data-theme="glass-light"] [class~="text-rose-300"] { color: #e11d48; }
-html[data-theme="light"] [class~="text-rose-400"] { color: #e11d48; }
-html[data-theme="glass-light"] [class~="text-rose-400"] { color: #e11d48; }
 
-/* ---------- Glass gradient styles (Settings > Appearance) ---------- */
-html[data-theme="glass-dark"][data-glass="aurora"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(16,185,129, 0.4), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(6,182,212, 0.34), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(99,102,241, 0.3), transparent 62%); }
-html[data-theme="glass-light"][data-glass="aurora"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(16,185,129, 0.55), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(6,182,212, 0.5), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(99,102,241, 0.45), transparent 62%); }
-html[data-theme="glass-dark"][data-glass="sunset"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(251,146,60, 0.4), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(244,63,94, 0.34), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(168,85,247, 0.3), transparent 62%); }
-html[data-theme="glass-light"][data-glass="sunset"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(251,146,60, 0.55), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(244,63,94, 0.5), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(168,85,247, 0.45), transparent 62%); }
-html[data-theme="glass-dark"][data-glass="ocean"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(14,165,233, 0.4), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(37,99,235, 0.34), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(20,184,166, 0.3), transparent 62%); }
-html[data-theme="glass-light"][data-glass="ocean"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(14,165,233, 0.55), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(37,99,235, 0.5), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(20,184,166, 0.45), transparent 62%); }
-html[data-theme="glass-dark"][data-glass="rose"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(244,114,182, 0.4), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(168,85,247, 0.34), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(251,191,36, 0.3), transparent 62%); }
-html[data-theme="glass-light"][data-glass="rose"] { background-image: radial-gradient(900px 620px at 8% 6%, rgba(244,114,182, 0.55), transparent 62%),
-    radial-gradient(820px 600px at 96% 14%, rgba(168,85,247, 0.5), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, rgba(251,191,36, 0.45), transparent 62%); }
-html[data-theme="glass-dark"][data-glass="custom"] { background-image: radial-gradient(900px 620px at 8% 6%, color-mix(in srgb, var(--nova-c1, #06b6d4) 42%, transparent), transparent 62%),
+/* =====================================================================
+   LIQUID BLUR (SOFT & BLURRY) — deeper frost, milky translucent depth,
+   soft rounded corners, and glowing specular rim highlights
+   ===================================================================== */
+html[data-theme="liquid-dark"] :is(
+  [class~="bg-[#0c0f15]"], [class~="bg-[#0d1016]"], [class~="bg-[#0d1017]"],
+  [class~="bg-[#0e1117]"], [class~="bg-[#0e1118]"], [class~="bg-[#0e1219]"],
+  [class~="bg-[#101319]"], [class~="bg-[#11141c]"], [class~="bg-[#11141d]"],
+  [class~="bg-[#11141e]"], [class~="bg-[#12161f]"], [class~="bg-[#121620]"],
+  [class~="bg-[#13161f]"], [class~="bg-[#141820]"], [class~="bg-[#141821]"],
+  [class~="bg-[#141822]"], [class~="bg-[#151922]"], [class~="bg-[#151a24]"],
+  [class~="bg-[#161a22]"], [class~="bg-[#161a24]"], [class~="bg-[#171b24]"],
+  [class~="bg-[#181115]"], [class~="bg-[#1b2230]"]
+) {
+  background-color: rgba(18, 25, 44, 0.38);
+  backdrop-filter: blur(var(--nova-blur, 48px)) saturate(205%) brightness(1.08);
+  -webkit-backdrop-filter: blur(var(--nova-blur, 48px)) saturate(205%) brightness(1.08);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 18px 48px rgba(3, 7, 20, 0.42);
+  border-color: rgba(255, 255, 255, 0.17);
+}
+
+html[data-theme="liquid-light"] :is(
+  [class~="bg-[#0c0f15]"], [class~="bg-[#0d1016]"], [class~="bg-[#0d1017]"],
+  [class~="bg-[#0e1117]"], [class~="bg-[#0e1118]"], [class~="bg-[#0e1219]"],
+  [class~="bg-[#101319]"], [class~="bg-[#11141c]"], [class~="bg-[#11141d]"],
+  [class~="bg-[#11141e]"], [class~="bg-[#12161f]"], [class~="bg-[#121620]"],
+  [class~="bg-[#13161f]"], [class~="bg-[#141820]"], [class~="bg-[#141821]"],
+  [class~="bg-[#141822]"], [class~="bg-[#151922]"], [class~="bg-[#151a24]"],
+  [class~="bg-[#161a22]"], [class~="bg-[#161a24]"], [class~="bg-[#171b24]"],
+  [class~="bg-[#181115]"], [class~="bg-[#1b2230]"]
+) {
+  background-color: rgba(255, 255, 255, 0.42);
+  backdrop-filter: blur(var(--nova-blur, 48px)) saturate(200%) brightness(1.05);
+  -webkit-backdrop-filter: blur(var(--nova-blur, 48px)) saturate(200%) brightness(1.05);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    0 16px 44px rgba(59, 82, 148, 0.13);
+  border-color: rgba(255, 255, 255, 0.78);
+}
+
+/* Soft floating shell & blurred surface polish for Liquid Blur themes */
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) .nova-liquid-shell {
+  padding: 0.5rem;
+  gap: 0.5rem;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) .nova-liquid-shell > header,
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) .nova-liquid-shell > div > aside {
+  border-radius: 1rem;
+  border-width: 1px;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) .nova-liquid-topbar {
+  border-radius: 1rem;
+  border-width: 1px;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) .nova-liquid-main {
+  gap: 0.5rem;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) .nova-liquid-main > :not(aside) {
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(var(--nova-blur, 44px)) saturate(185%);
+  -webkit-backdrop-filter: blur(var(--nova-blur, 44px)) saturate(185%);
+  overflow: hidden;
+}
+html[data-theme="liquid-dark"] .nova-liquid-main > :not(aside) {
+  background-color: rgba(14, 20, 36, 0.30);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.16), 0 18px 46px rgba(3, 7, 20, 0.36);
+}
+html[data-theme="liquid-light"] .nova-liquid-main > :not(aside) {
+  background-color: rgba(255, 255, 255, 0.36);
+  border-color: rgba(255, 255, 255, 0.74);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.9), 0 16px 40px rgba(59, 82, 148, 0.11);
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="rounded-xl"] {
+  border-radius: 1.15rem;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="rounded-lg"] {
+  border-radius: 0.85rem;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) [class~="rounded-md"] {
+  border-radius: 0.65rem;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) tbody tr {
+  transition: background-color 0.2s ease, backdrop-filter 0.2s ease;
+}
+:is(html[data-theme="liquid-dark"], html[data-theme="liquid-light"]) tbody tr:hover {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* ---------- Glass & Liquid gradient styles (Settings > Appearance) ---------- */
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"])[data-glass="aurora"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(16, 185, 129, 0.40), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(6, 182, 212, 0.34), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(99, 102, 241, 0.30), transparent 62%);
+}
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"])[data-glass="aurora"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(16, 185, 129, 0.52), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(6, 182, 212, 0.48), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(99, 102, 241, 0.42), transparent 62%);
+}
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"])[data-glass="sunset"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(251, 146, 60, 0.40), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(244, 63, 94, 0.34), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(168, 85, 247, 0.30), transparent 62%);
+}
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"])[data-glass="sunset"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(251, 146, 60, 0.52), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(244, 63, 94, 0.48), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(168, 85, 247, 0.42), transparent 62%);
+}
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"])[data-glass="ocean"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(14, 165, 233, 0.40), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(37, 99, 235, 0.34), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(20, 184, 166, 0.30), transparent 62%);
+}
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"])[data-glass="ocean"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(14, 165, 233, 0.52), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(37, 99, 235, 0.48), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(20, 184, 166, 0.42), transparent 62%);
+}
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"])[data-glass="rose"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(244, 114, 182, 0.40), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(168, 85, 247, 0.34), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(251, 191, 36, 0.30), transparent 62%);
+}
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"])[data-glass="rose"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, rgba(244, 114, 182, 0.52), transparent 62%),
+    radial-gradient(820px 600px at 96% 14%, rgba(168, 85, 247, 0.48), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, rgba(251, 191, 36, 0.42), transparent 62%);
+}
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"])[data-glass="custom"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, color-mix(in srgb, var(--nova-c1, #06b6d4) 42%, transparent), transparent 62%),
     radial-gradient(820px 600px at 96% 14%, color-mix(in srgb, var(--nova-c2, #8b5cf6) 42%, transparent), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, color-mix(in srgb, var(--nova-c3, #f43f5e) 42%, transparent), transparent 62%); }
-html[data-theme="glass-light"][data-glass="custom"] { background-image: radial-gradient(900px 620px at 8% 6%, color-mix(in srgb, var(--nova-c1, #06b6d4) 55%, transparent), transparent 62%),
+    radial-gradient(900px 700px at 55% 108%, color-mix(in srgb, var(--nova-c3, #f43f5e) 42%, transparent), transparent 62%);
+}
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"])[data-glass="custom"] {
+  background-image:
+    radial-gradient(900px 620px at 8% 6%, color-mix(in srgb, var(--nova-c1, #06b6d4) 55%, transparent), transparent 62%),
     radial-gradient(820px 600px at 96% 14%, color-mix(in srgb, var(--nova-c2, #8b5cf6) 55%, transparent), transparent 62%),
-    radial-gradient(900px 700px at 55% 108%, color-mix(in srgb, var(--nova-c3, #f43f5e) 55%, transparent), transparent 62%); }
-html[data-theme="glass-dark"][data-glass="image"] {
+    radial-gradient(900px 700px at 55% 108%, color-mix(in srgb, var(--nova-c3, #f43f5e) 55%, transparent), transparent 62%);
+}
+:is(html[data-theme="glass-dark"], html[data-theme="liquid-dark"])[data-glass="image"] {
   background-image: linear-gradient(rgba(5, 7, 13, 0.35), rgba(5, 7, 13, 0.35)), var(--nova-bg-image, none);
   background-size: cover;
   background-position: center;
 }
-html[data-theme="glass-light"][data-glass="image"] {
-  background-image: linear-gradient(rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.25)), var(--nova-bg-image, none);
+:is(html[data-theme="glass-light"], html[data-theme="liquid-light"])[data-glass="image"] {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)), var(--nova-bg-image, none);
   background-size: cover;
   background-position: center;
 }
-
