@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { formatSpeed } from '../utils/formatters';
 import { AppSettings } from '../types/download';
+import { tr } from '../i18n/translations';
 import { isTauriEnvironment } from '../services/tauriBridge';
 import { getVersion } from '@tauri-apps/api/app';
 
@@ -52,11 +53,13 @@ interface TitleBarProps {
 }
 
 const THEME_CYCLE: Array<{ id: AppSettings['theme']; label: string }> = [
-  { id: 'dark', label: 'Dark' },
+  { id: 'crystal-light', label: 'Crystal Liquid Glass Light (iOS)' },
+  { id: 'crystal-dark', label: 'Crystal Liquid Glass Dark (iOS)' },
   { id: 'liquid-dark', label: 'Liquid Blur Dark' },
   { id: 'liquid-light', label: 'Liquid Blur Light' },
   { id: 'glass-dark', label: 'Liquid Glass Dark' },
   { id: 'glass-light', label: 'Liquid Glass Light' },
+  { id: 'dark', label: 'Dark' },
   { id: 'light', label: 'Light' },
 ];
 
@@ -102,7 +105,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search downloads by name, URL, or hash..."
+            placeholder={tr(settings.language, 'searchPlaceholder')}
             className="w-full bg-[#141820] text-xs text-slate-200 placeholder:text-slate-400 pl-8 pr-3 py-1 rounded-md border border-white/[0.06] focus:outline-none focus:border-white/20 transition-colors"
           />
         </div>
@@ -116,7 +119,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             </span>
             <span className="text-slate-400">·</span>
             <span className="text-slate-400">
-              {activeCount} active
+              {activeCount} {tr(settings.language, 'active')}
             </span>
           </div>
         </div>
@@ -125,10 +128,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       {/* Right Controls & Windows Frame Buttons */}
       <div className="flex items-center gap-1.5">
         {onUpdateSettings && (() => {
-          const curIdx = THEME_CYCLE.findIndex((t) => t.id === (settings.theme || 'dark'));
+          const curIdx = THEME_CYCLE.findIndex((t) => t.id === (settings.theme || 'crystal-light'));
           const curTheme = THEME_CYCLE[curIdx >= 0 ? curIdx : 0];
           const nextTheme = THEME_CYCLE[(curIdx + 1) % THEME_CYCLE.length];
-          const isSoft = (settings.theme || '').startsWith('liquid-');
+          const isSoft = (settings.theme || '').startsWith('liquid-') || (settings.theme || '').startsWith('crystal-');
           return (
             <button
               onClick={() => onUpdateSettings({ theme: nextTheme.id })}

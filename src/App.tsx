@@ -20,6 +20,7 @@ import { BrowserExtensionHub } from './components/BrowserExtensionHub';
 import { SettingsModal } from './components/SettingsModal';
 import { ScheduleModal } from './components/ScheduleModal';
 import { AboutModal } from './components/AboutModal';
+import { WelcomeModal } from './components/WelcomeModal';
 import { 
   DownloadItem, 
   CategoryType, 
@@ -75,6 +76,7 @@ export default function App() {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
+  const [isWelcomeOpen, setIsWelcomeOpen] = useState(() => settings.showWelcomeOnStartup !== false);
   const [scheduledItem, setScheduledItem] = useState<DownloadItem | null>(null);
   const [detailedItem, setDetailedItem] = useState<DownloadItem | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -1166,6 +1168,7 @@ export default function App() {
           onOpenBrowserHub={() => setActiveView('browser_hub')}
           onOpenAbout={() => setIsAboutModalOpen(true)}
           defaultFolder={settings.defaultFolder}
+          language={settings.language}
         />
 
         {/* View Switcher Viewport */}
@@ -1192,6 +1195,7 @@ export default function App() {
             density={settings.density}
             accentClasses={accentClasses}
             onAddClick={() => setIsAddModalOpen(true)}
+            language={settings.language}
           />
         )}
 
@@ -1359,6 +1363,17 @@ export default function App() {
       <AboutModal
         isOpen={isAboutModalOpen}
         onClose={() => setIsAboutModalOpen(false)}
+        accentClasses={accentClasses}
+        language={settings.language}
+      />
+
+      <WelcomeModal
+        isOpen={isWelcomeOpen}
+        onClose={() => setIsWelcomeOpen(false)}
+        dontShowAgain={settings.showWelcomeOnStartup === false}
+        onToggleDontShow={(hide) => setSettings((prev) => ({ ...prev, showWelcomeOnStartup: !hide }))}
+        language={settings.language || 'en'}
+        onChangeLanguage={(lang) => setSettings((prev) => ({ ...prev, language: lang }))}
         accentClasses={accentClasses}
       />
 

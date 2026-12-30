@@ -25,6 +25,7 @@ import {
   PlayCircle
 } from 'lucide-react';
 import { AppSettings } from '../types/download';
+import { tr } from '../i18n/translations';
 
 interface TopToolbarProps {
   onAddClick: () => void;
@@ -88,7 +89,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md ${accentClasses.bg} text-slate-950 font-semibold text-xs shadow-sm hover:brightness-110 active:scale-[0.98] transition-all`}
         >
           <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-          <span>Add URL</span>
+          <span>{tr(settings.language, 'addUrl')}</span>
         </button>
 
         <div className="h-4 w-px bg-white/[0.1] mx-1" />
@@ -100,7 +101,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 disabled:hover:bg-transparent rounded-md transition-colors"
         >
           <Play className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Resume</span>
+          <span className="hidden sm:inline">{tr(settings.language, 'resume')}</span>
         </button>
 
         <button
@@ -110,7 +111,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 disabled:hover:bg-transparent rounded-md transition-colors"
         >
           <Pause className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Pause</span>
+          <span className="hidden sm:inline">{tr(settings.language, 'pause')}</span>
         </button>
 
         <button
@@ -120,7 +121,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-rose-400 hover:bg-white/[0.06] disabled:opacity-40 disabled:hover:bg-transparent rounded-md transition-colors"
         >
           <Square className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Stop</span>
+          <span className="hidden sm:inline">{tr(settings.language, 'stop')}</span>
         </button>
 
         <button
@@ -131,7 +132,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <Trash2 className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">
-            {selectedCount > 0 ? `Delete (${selectedCount})` : 'Delete'}
+            {selectedCount > 0 ? `${tr(settings.language, 'delete')} (${selectedCount})` : tr(settings.language, 'delete')}
           </span>
         </button>
 
@@ -195,7 +196,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-white/[0.06] rounded-md transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5 text-slate-400" />
-            <span className="hidden md:inline">Clean Up</span>
+            <span className="hidden md:inline">{tr(settings.language, 'cleanup')}</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
@@ -270,7 +271,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <FolderDown className="w-3 h-3" />
-            <span>Downloads</span>
+            <span>{tr(settings.language, 'downloads')}</span>
           </button>
 
           <button
@@ -282,7 +283,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <Video className="w-3 h-3" />
-            <span>Media Grabber</span>
+            <span>{tr(settings.language, 'videoGrabber')}</span>
           </button>
 
           <button
@@ -294,7 +295,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <Chrome className="w-3 h-3" />
-            <span>Browser Bridge</span>
+            <span>{tr(settings.language, 'browserBridge')}</span>
           </button>
 
           <button
@@ -306,7 +307,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <Layers className="w-3 h-3" />
-            <span>Torrents</span>
+            <span>{tr(settings.language, 'torrents')}</span>
           </button>
 
           <button
@@ -318,7 +319,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <Gauge className="w-3 h-3" />
-            <span>Speed Test</span>
+            <span>{tr(settings.language, 'speedTest')}</span>
           </button>
         </div>
 

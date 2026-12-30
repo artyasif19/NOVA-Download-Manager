@@ -174,12 +174,19 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
   );
   const [description, setDescription] = useState('');
   const [totalBytes, setTotalBytes] = useState(data.totalBytes || 0);
+  const [resolvedUrl, setResolvedUrl] = useState(data.url);
   const [supportsRange, setSupportsRange] = useState(true);
   const [etag, setEtag] = useState('');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [videoInfo, setVideoInfo] = useState<VideoInfo | null>(null);
   const [quality, setQuality] = useState(data.quality && data.quality !== '' ? data.quality : 'best');
+
+  const confirmHeaders = useMemo(() => {
+    const h: Record<string, string> = { ...(data.headers || {}) };
+    if (data.referrer && !h.Referer && !h.referer) h.Referer = data.referrer;
+    return Object.keys(h).length > 0 ? h : undefined;
+  }, [data.headers, data.referrer]);
 
   useEffect(() => {
     if (settings.defaultFolder === 'C:\\Downloads\\NOVA') {
@@ -201,9 +208,14 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
           setFilename(data.title || info.title || 'video');
           setQuality((q) => (q.startsWith('fmt:') && !info.formats.some((f) => 'fmt:' + f.id === q) ? 'best' : q));
         } else {
-          const info: any = await invokeCommand('probe_target_url', { url: data.url });
+          const info: any = await invokeCommand('probe_target_url', {
+            url: data.url,
+            headers: confirmHeaders,
+            cookies: data.cookies || undefined,
+          });
           if (cancelled || !info) return;
-          if (info.filename && !data.filename) {
+          if (info.resolved_url) setResolvedUrl(info.resolved_url);
+          if (info.filename && (!data.filename || data.filename === 'download.dat' || data.filename === 'download.bin')) {
             setFilename(info.filename);
             setCategory(categorizeExtension(getFileExtension(info.filename)));
           }
@@ -276,9 +288,10 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
     }
     const bytes = totalBytes > 0 ? totalBytes : 0;
     const segs = bytes > 0 && supportsRange ? settings.maxConnectionsPerDownload : 1;
+    const targetUrl = resolvedUrl || data.url;
     return {
       id,
-      url: data.url,
+      url: targetUrl,
       filename: filename.trim() || 'download_' + Date.now(),
       directory,
       totalBytes: bytes,
@@ -286,7 +299,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
       speed: 0,
       status,
       category,
-      protocol: detectProtocol(data.url),
+      protocol: detectProtocol(targetUrl),
       segmentsCount: segs,
       segments: bytes > 0 ? generateSegments(bytes, segs) : [],
       supportsRange,
@@ -294,7 +307,7 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
       etag: etag || undefined,
       dateAdded: Date.now(),
       priority: 'normal',
-      headers: data.referrer ? { Referer: data.referrer } : undefined,
+      headers: confirmHeaders,
       cookies: data.cookies || undefined,
     };
   };

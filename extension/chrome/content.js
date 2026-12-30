@@ -54,13 +54,73 @@
     }
   );
 
-  // Answer "collect all links" requests from the background script
+  // Track last right-clicked element (buttons, file hosts like FileCR, video overlays, mirrors)
+  let lastContextTarget = null;
+  function resolveContextUrl(el) {
+    let cur = el;
+    for (let depth = 0; depth < 7 && cur; depth++) {
+      if (cur.tagName === "VIDEO" || cur.tagName === "AUDIO") {
+        const s = cur.currentSrc || cur.src || (cur.querySelector("source") && cur.querySelector("source").src) || "";
+        if (/^https?:/i.test(s)) return { url: s, kind: "video" };
+        return { url: "", kind: "video" };
+      }
+      if (cur.tagName === "A" && cur.href && /^(https?|ftp|magnet):/i.test(cur.href)) {
+        return { url: cur.href, kind: "link", filenameHint: cur.getAttribute("download") || cur.textContent?.trim() || "" };
+      }
+      if (cur.tagName === "IFRAME" && cur.src && /^https?:/i.test(cur.src)) {
+        return { url: cur.src, kind: "iframe" };
+      }
+      if (cur.getAttribute) {
+        const attrs = ["data-url", "data-href", "data-link", "data-download", "data-file", "data-src", "data-mirror", "data-stream"];
+        for (const a of attrs) {
+          const v = cur.getAttribute(a);
+          if (v) {
+            try {
+              const abs = new URL(v, location.href).href;
+              if (/^(https?|ftp|magnet):/i.test(abs)) return { url: abs, kind: "link", filenameHint: cur.textContent?.trim() || "" };
+            } catch {}
+          }
+        }
+        const oc = cur.getAttribute("onclick") || "";
+        const m = oc.match(/https?:\/\/[^'"\s)]+/i);
+        if (m) return { url: m[0], kind: "link" };
+      }
+      cur = cur.parentElement;
+    }
+    const vid = document.querySelector("video");
+    if (vid) {
+      const s = vid.currentSrc || vid.src || (vid.querySelector("source") && vid.querySelector("source").src) || "";
+      return { url: /^https?:/i.test(s) ? s : "", kind: "video" };
+    }
+    return { url: "", kind: "page" };
+  }
+
+  document.addEventListener("contextmenu", (e) => {
+    const resolved = resolveContextUrl(e.target);
+    lastContextTarget = {
+      url: resolved.url || "",
+      kind: resolved.kind || "page",
+      filenameHint: resolved.filenameHint || "",
+      pageUrl: location.href,
+      pageTitle: document.title || "",
+      timestamp: Date.now()
+    };
+  }, true);
+
+  // Answer link-gathering and right-click context requests from the background script
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request && request.action === "gather_all_page_links") {
       const links = Array.from(document.querySelectorAll("a[href]"))
         .map((a) => a.href)
-        .filter((h) => /^(https?|ftp):\/\//i.test(h));
+        .filter((h) => /^(https?|ftp|magnet):/i.test(h));
       sendResponse({ links: Array.from(new Set(links)) });
+    } else if (request && request.action === "get_context_target") {
+      sendResponse({
+        target: lastContextTarget,
+        hasVideo: Boolean(document.querySelector("video")),
+        pageUrl: location.href,
+        pageTitle: document.title || ""
+      });
     }
   });
 

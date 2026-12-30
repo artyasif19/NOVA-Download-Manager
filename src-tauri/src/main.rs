@@ -37,9 +37,11 @@ static INITIAL_LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(No
 #[tauri::command]
 async fn probe_target_url(
     url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    cookies: Option<String>,
     state: State<'_, AppState>
 ) -> Result<ProbeInfo, String> {
-    state.engine.probe_url(&url).await.map_err(|e| e.to_string())
+    state.engine.probe_url_with_options(&url, headers, cookies).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -685,7 +687,8 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                                 "filename": val.get("filename").and_then(|f| f.as_str()).unwrap_or(""),
                                                 "totalBytes": val.get("total_bytes").or_else(|| val.get("totalBytes")).and_then(|t| t.as_u64()).unwrap_or(0),
                                                 "mimeType": val.get("mime_type").or_else(|| val.get("mimeType")).and_then(|m| m.as_str()).unwrap_or(""),
-                                                "referrer": val.get("referrer").and_then(|r| r.as_str()).unwrap_or(""),
+                                                "referrer": val.get("referrer").or_else(|| val.get("referer")).and_then(|r| r.as_str()).unwrap_or(""),
+                                                "headers": val.get("headers").cloned(),
                                                 "cookies": req_cookies
                                             });
                                             if dialogs::open(&app, "confirm", &payload).is_err() {

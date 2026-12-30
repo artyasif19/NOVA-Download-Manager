@@ -288,10 +288,14 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     // Desktop app: probe through the native Rust engine (no browser CORS limits)
     if (isTauriEnvironment()) {
       try {
-        const info = await invokeCommand<any>('probe_target_url', { url: targetUrl });
-        if (info.url && info.url !== targetUrl && !info.url.includes('********')) {
-          lastProbedUrlRef.current = info.url;
-          setUrl(info.url);
+        const info = await invokeCommand<any>('probe_target_url', {
+          url: targetUrl,
+          headers: Object.keys(parsedHeaders).length > 0 ? parsedHeaders : undefined,
+        });
+        const finalTarget = info.resolved_url || info.url;
+        if (finalTarget && finalTarget !== targetUrl && !finalTarget.includes('********')) {
+          lastProbedUrlRef.current = finalTarget;
+          setUrl(finalTarget);
         }
         if (info.is_magnet || info.is_torrent) {
           setProtocol('torrent');

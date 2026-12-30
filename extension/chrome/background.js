@@ -48,7 +48,7 @@ function classifyMediaStream(urlStr, contentType) {
   if (/\.mpd(\?|$|#)/i.test(lowerUrl) || mime.includes("dash+xml")) {
     return "dash";
   }
-  if (/\.(mp4|m4v|webm|mkv|mov)(\?|$)/i.test(lowerUrl) || mime.startsWith("video/")) {
+  if (lowerUrl.includes("googlevideo.com/videoplayback") || /\.(mp4|m4v|webm|mkv|mov|flv|avi)(\?|$)/i.test(lowerUrl) || mime.startsWith("video/")) {
     return "video";
   }
   return null;
@@ -272,6 +272,12 @@ chrome.runtime.onInstalled.addListener(() => {
     });
 
     chrome.contextMenus.create({
+      id: "nova-force-download",
+      title: "Force Download with NOVA",
+      contexts: ["all"]
+    });
+
+    chrome.contextMenus.create({
       id: "nova-download-all-links",
       title: "Download All Links on Page with NOVA",
       contexts: ["page"]
@@ -279,22 +285,92 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+async function handleContextDownload(info, tab, forceMode) {
+  const tabId = tab && typeof tab.id === "number" ? tab.id : -1;
+  const pageUrl = (tab && tab.url) || info.pageUrl || "";
+  let ctxResp = null;
+  if (tabId >= 0) {
+    ctxResp = await new Promise((resolve) => {
+      try {
+        chrome.tabs.sendMessage(
+          tabId,
+          { action: "get_context_target" },
+          typeof info.frameId === "number" ? { frameId: info.frameId } : undefined,
+          (r) => {
+            void chrome.runtime.lastError;
+            resolve(r || null);
+          }
+        );
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  const bestStream = tabId >= 0 ? pickBestStreamForTab(tabId) : null;
+  const clicked = ctxResp && ctxResp.target;
+  let targetUrl = info.linkUrl || info.srcUrl || (clicked && clicked.url) || "";
+  if (!targetUrl && info.selectionText) {
+    const match = info.selectionText.match(/https?:\/\/[^\s]+/i);
+    if (match) targetUrl = match[0];
+  }
+
+  const isVideoContext =
+    info.mediaType === "video" ||
+    info.mediaType === "audio" ||
+    (clicked && (clicked.kind === "video" || clicked.kind === "iframe")) ||
+    (ctxResp && ctxResp.hasVideo && !targetUrl);
+
+  if ((!targetUrl || targetUrl.startsWith("blob:") || (forceMode && isVideoContext && bestStream)) && bestStream) {
+    targetUrl = bestStream.url;
+  }
+  if (!targetUrl && forceMode && pageUrl) {
+    targetUrl = pageUrl;
+  }
+  if (!targetUrl) return;
+
+  const ref = (bestStream && bestStream.referer) || info.frameUrl || pageUrl;
+  const hdrs = {};
+  if (ref) hdrs["Referer"] = ref;
+  if (bestStream && bestStream.origin) hdrs["Origin"] = bestStream.origin;
+  const pageCookies = pageUrl ? await getCookiesForUrl(pageUrl) : undefined;
+  const targetCookies = await getCookiesForUrl(targetUrl);
+
+  const isStreamOrVideoPage =
+    Boolean(bestStream && targetUrl === bestStream.url) ||
+    isKnownExtractorUrl(targetUrl) ||
+    /\.(m3u8|mpd)(\?|$)/i.test(targetUrl);
+
+  if (isStreamOrVideoPage && (isVideoContext || (bestStream && targetUrl === bestStream.url) || isKnownExtractorUrl(targetUrl))) {
+    novaSend({
+      action: "can_handle",
+      url: targetUrl,
+      video: true,
+      quality: "best",
+      title: (clicked && clicked.pageTitle) || (tab && tab.title) || "",
+      referrer: ref,
+      headers: Object.keys(hdrs).length > 0 ? hdrs : undefined,
+      cookies: targetCookies || pageCookies,
+      client: "chromium-extension",
+      timestamp: Date.now()
+    });
+  } else {
+    sendDownloadToNova({
+      url: targetUrl,
+      referrer: ref,
+      headers: hdrs,
+      cookies: targetCookies || pageCookies,
+      category: info.mediaType === "video" || info.mediaType === "audio" ? "video_audio" : undefined,
+    });
+  }
+}
+
 // Context menu click listener
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "nova-download-link") {
-    let targetUrl = info.linkUrl || info.srcUrl;
-    if (!targetUrl && info.selectionText) {
-      const match = info.selectionText.match(/https?:\/\/[^\s]+/i);
-      if (match) targetUrl = match[0];
-    }
-
-    if (targetUrl) {
-      sendDownloadToNova({
-        url: targetUrl,
-        referrer: tab?.url,
-        category: info.mediaType === "video" || info.mediaType === "audio" ? "video_audio" : undefined,
-      });
-    }
+    handleContextDownload(info, tab, false);
+  } else if (info.menuItemId === "nova-force-download") {
+    handleContextDownload(info, tab, true);
   } else if (info.menuItemId === "nova-download-all-links" && tab?.id) {
     chrome.tabs.sendMessage(tab.id, { action: "gather_all_page_links" }, (response) => {
       if (response && response.links && response.links.length > 0) {
@@ -481,7 +557,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 async function sendDownloadToNova(details, callback) {
-  const cookies = await getCookiesForUrl(details.url);
+  const cookies = details.cookies || (await getCookiesForUrl(details.url)) || (details.referrer ? await getCookiesForUrl(details.referrer) : undefined);
   const message = {
     action: "can_handle",
     url: details.url,

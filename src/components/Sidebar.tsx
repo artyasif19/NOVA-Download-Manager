@@ -27,6 +27,7 @@ import {
 import { CategoryType, CustomCategory, DownloadItem } from '../types/download';
 import { getDiskFreeSpace } from '../services/tauriBridge';
 import { formatBytes } from '../utils/formatters';
+import { tr } from '../i18n/translations';
 
 interface SidebarProps {
   selectedCategory: CategoryType;
@@ -46,6 +47,7 @@ interface SidebarProps {
   onOpenBrowserHub: () => void;
   onOpenAbout?: () => void;
   defaultFolder?: string;
+  language?: string;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -61,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenBrowserHub,
   onOpenAbout,
   defaultFolder,
+  language,
 }) => {
   const [showAddCustomModal, setShowAddCustomModal] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -133,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* State Queues Navigation */}
         <div>
           <div className="px-2 pb-1.5 text-[10px] font-semibold text-slate-400 tracking-wider uppercase">
-            Queues
+            {tr(language, 'queues')}
           </div>
           <nav className="space-y-0.5">
             <button
@@ -146,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <DownloadCloud className="w-3.5 h-3.5" />
-                <span>All Downloads</span>
+                <span>{tr(language, 'allDownloads')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.all}</span>
             </button>
@@ -161,7 +164,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <ArrowDownCircle className={`w-3.5 h-3.5 ${counts.downloading > 0 ? accentClasses.text : ''}`} />
-                <span>Downloading</span>
+                <span>{tr(language, 'downloading')}</span>
               </div>
               <span className={`text-[11px] font-mono tabular-nums ${counts.downloading > 0 ? accentClasses.text + ' font-semibold' : 'text-slate-400'}`}>
                 {counts.downloading}
@@ -178,7 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <Calendar className={`w-3.5 h-3.5 ${counts.scheduled > 0 ? 'text-amber-400' : ''}`} />
-                <span>Scheduled</span>
+                <span>{tr(language, 'scheduled')}</span>
               </div>
               <span className={`text-[11px] font-mono tabular-nums ${counts.scheduled > 0 ? 'text-amber-400 font-semibold' : 'text-slate-400'}`}>
                 {counts.scheduled}
@@ -195,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <Clock className="w-3.5 h-3.5" />
-                <span>Queued</span>
+                <span>{tr(language, 'queued')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.queued}</span>
             </button>
@@ -210,7 +213,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500/80" />
-                <span>Completed</span>
+                <span>{tr(language, 'completed')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.completed}</span>
             </button>
@@ -225,7 +228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-3.5 h-3.5 text-rose-500/80" />
-                <span>Paused / Failed</span>
+                <span>{tr(language, 'failedPaused')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.failed}</span>
             </button>
@@ -235,7 +238,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* File Formats / Categories */}
         <div>
           <div className="px-2 pb-1.5 text-[10px] font-semibold text-slate-400 tracking-wider uppercase">
-            File Categories
+            {tr(language, 'categories')}
           </div>
           <nav className="space-y-0.5">
             <button
@@ -248,7 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <Film className="w-3.5 h-3.5 text-purple-400" />
-                <span>Video & Audio</span>
+                <span>{tr(language, 'videoAudio')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.video_audio}</span>
             </button>
@@ -263,7 +266,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <FileText className="w-3.5 h-3.5 text-blue-400" />
-                <span>Documents</span>
+                <span>{tr(language, 'documents')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.documents}</span>
             </button>
@@ -278,7 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <Archive className="w-3.5 h-3.5 text-amber-400" />
-                <span>Compressed</span>
+                <span>{tr(language, 'compressed')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.compressed}</span>
             </button>
@@ -293,7 +296,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-2">
                 <AppWindow className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Applications</span>
+                <span>{tr(language, 'applications')}</span>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-slate-400">{counts.applications}</span>
             </button>
@@ -304,7 +307,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div>
           <div className="px-2 pb-1.5 flex items-center justify-between">
             <span className="text-[10px] font-semibold text-slate-400 tracking-wider uppercase">
-              Custom Rules
+              {tr(language, 'customRules')}
             </span>
             <button
               onClick={() => setShowAddCustomModal(true)}
@@ -373,9 +376,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <div className="flex items-center gap-2">
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/50" />
-            <span className="text-slate-300 font-medium">Native Bridge</span>
+            <span className="text-slate-300 font-medium">{tr(language, 'nativeBridge')}</span>
           </div>
-          <span className="text-[10px] text-emerald-400 font-mono">Listening</span>
+          <span className="text-[10px] text-emerald-400 font-mono">{tr(language, 'listening')}</span>
         </button>
 
         {/* Developer Info Button */}
@@ -386,7 +389,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <div className="flex items-center gap-2">
               <User className="w-3 h-3 text-slate-400" />
-              <span>About Developer</span>
+              <span>{tr(language, 'aboutDeveloper')}</span>
             </div>
             <span className="text-[10px] text-slate-400 font-mono">Asif</span>
           </button>

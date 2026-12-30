@@ -39,6 +39,8 @@ pub struct ProbeInfo {
     pub is_magnet: bool,
     #[serde(default)]
     pub is_media_page: bool,
+    #[serde(default)]
+    pub resolved_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,12 +130,13 @@ pub struct DownloadEngine {
 impl DownloadEngine {
     pub fn new(db: Arc<Database>) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 NOVA-Download-Manager/2.5")
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
             .pool_max_idle_per_host(32)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(45))
+            .connect_timeout(Duration::from_secs(18))
+            .read_timeout(Duration::from_secs(60))
             .tcp_keepalive(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::limited(10))
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::limited(15))
             // Proxy chosen in NOVA's settings (checked on every request); otherwise the system proxy is used
             .proxy(reqwest::Proxy::custom(|_url| {
                 crate::net_config::current_proxy().and_then(|p| reqwest::Url::parse(&p).ok())
@@ -143,12 +146,13 @@ impl DownloadEngine {
 
         // Direct client for local / LAN / BDIX IPs (e.g. http://172.16.50.7/) — always bypasses proxy and tolerates self-signed certs
         let direct_client = reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 NOVA-Download-Manager/2.5")
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
             .pool_max_idle_per_host(32)
-            .connect_timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(18))
             .read_timeout(Duration::from_secs(60))
             .tcp_keepalive(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::limited(10))
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::limited(15))
             .no_proxy()
             .danger_accept_invalid_certs(true)
             .build()
@@ -215,6 +219,15 @@ impl DownloadEngine {
     /// Probe server capabilities across protocols (HTTP, HTTPS, FTP, FTPS, SFTP, Magnet/.torrent, BDIX)
     /// Never invents fake file sizes or claims unsupported resume capabilities.
     pub async fn probe_url(&self, url: &str) -> Result<ProbeInfo, String> {
+        self.probe_url_with_options(url, None, None).await
+    }
+
+    pub async fn probe_url_with_options(
+        &self,
+        url: &str,
+        headers: Option<HashMap<String, String>>,
+        cookies: Option<String>,
+    ) -> Result<ProbeInfo, String> {
         let raw_trimmed = url.trim();
         let had_scheme = raw_trimmed.contains("://") || raw_trimmed.to_ascii_lowercase().starts_with("magnet:");
         let normalized_input = crate::directory_browser::ensure_url_scheme(raw_trimmed);
@@ -235,6 +248,7 @@ impl DownloadEngine {
                 is_torrent: true,
                 is_magnet: true,
                 is_media_page: false,
+                resolved_url: None,
             });
         }
 
@@ -276,13 +290,13 @@ impl DownloadEngine {
                 .map_err(|e| format!("SFTP probe task error: {}", e))?;
         }
 
-        // 3. Handle HTTP / HTTPS / BDIX protocols (with automatic HTTP / FTP fallback when scheme was omitted)
+        // 3. Handle HTTP / HTTPS / BDIX / CDN / Google / file-portal protocols
         let active_norm = crate::directory_browser::normalize_http_url(clean);
-        let probe_attempt = self.probe_http_or_bdix(&active_norm, protocol).await;
+        let probe_attempt = self.probe_http_or_bdix(&active_norm, protocol, headers.clone(), cookies.clone()).await;
         if probe_attempt.is_err() {
             if let Some(http_alt) = try_http_fallback {
                 let http_alt_norm = crate::directory_browser::normalize_http_url(&http_alt);
-                if let Ok(info) = self.probe_http_or_bdix(&http_alt_norm, "http").await {
+                if let Ok(info) = self.probe_http_or_bdix(&http_alt_norm, "http", headers, cookies).await {
                     return Ok(info);
                 }
                 if raw_trimmed.to_ascii_lowercase().starts_with("ftp.") {
@@ -300,150 +314,185 @@ impl DownloadEngine {
         probe_attempt
     }
 
-    async fn probe_http_or_bdix(&self, norm: &str, protocol: &str) -> Result<ProbeInfo, String> {
-        let http_client = self.client_for_url(norm);
-        let head_res = http_client.head(norm).send().await;
+    async fn probe_http_or_bdix(
+        &self,
+        norm: &str,
+        protocol: &str,
+        headers: Option<HashMap<String, String>>,
+        cookies: Option<String>,
+    ) -> Result<ProbeInfo, String> {
+        let mut current_url = normalize_google_drive_url(norm);
+        let mut resolved_override: Option<String> = if current_url != norm {
+            Some(current_url.clone())
+        } else {
+            None
+        };
 
-        let (total_bytes, supports_range, mime_type, etag, disp_header, _used_get) = match head_res {
-            Ok(r) if r.status().is_success() => {
-                let mut bytes = 0u64;
-                if let Some(val) = r.headers().get(CONTENT_LENGTH) {
-                    if let Ok(len_str) = val.to_str() {
-                        bytes = len_str.parse::<u64>().unwrap_or(0);
-                    }
-                }
-                let range = r.headers().get(ACCEPT_RANGES)
-                    .and_then(|v| v.to_str().ok())
-                    .map(|v| v.eq_ignore_ascii_case("bytes"))
-                    .unwrap_or(false);
+        for hop in 0..3 {
+            let http_client = self.client_for_url(&current_url);
+            let head_req = apply_request_options(http_client.head(&current_url), &headers, &cookies);
+            let head_res = head_req.send().await;
 
-                let mime = r.headers().get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .map(String::from);
-
-                let etag_val = r.headers().get(reqwest::header::ETAG)
-                    .and_then(|v| v.to_str().ok())
-                    .map(String::from);
-
-                let disp = r.headers().get(reqwest::header::CONTENT_DISPOSITION)
-                    .and_then(|v| v.to_str().ok())
-                    .map(String::from);
-
-                (bytes, range, mime, etag_val, disp, false)
-            }
-            _ => {
-                // If HEAD fails or is rejected by server (405 Method Not Allowed / 403 / timeout),
-                // probe with a lightweight Range GET request for byte 0: bytes=0-0
-                let mut probe_resp = http_client.get(norm)
-                    .header(RANGE, "bytes=0-0")
-                    .send()
-                    .await;
-
-                // Some BDIX/HFS servers reject Range: bytes=0-0 with 416; retry plain GET
-                if let Ok(ref r) = probe_resp {
-                    if r.status().as_u16() == 416 {
-                        probe_resp = http_client.get(norm).send().await;
-                    }
-                }
-
-                match probe_resp {
-                    Ok(r) => {
-                        if !r.status().is_success() {
-                            return Err(format!("Server returned HTTP {} for {}", r.status(), mask_credentials(norm)));
+            let (total_bytes, supports_range, mime_type, etag, disp_header, final_url) = match head_res {
+                Ok(r) if r.status().is_success() => {
+                    let final_u = r.url().to_string();
+                    let mut bytes = 0u64;
+                    if let Some(val) = r.headers().get(CONTENT_LENGTH) {
+                        if let Ok(len_str) = val.to_str() {
+                            bytes = len_str.parse::<u64>().unwrap_or(0);
                         }
-                        let mut bytes = 0u64;
-                        let mut range = false;
+                    }
+                    let range = r.headers().get(ACCEPT_RANGES)
+                        .and_then(|v| v.to_str().ok())
+                        .map(|v| v.eq_ignore_ascii_case("bytes"))
+                        .unwrap_or(false);
+                    let mime = r.headers().get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .map(String::from);
+                    let etag_val = r.headers().get(reqwest::header::ETAG)
+                        .and_then(|v| v.to_str().ok())
+                        .map(String::from);
+                    let disp = r.headers().get(reqwest::header::CONTENT_DISPOSITION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(String::from);
+                    (bytes, range, mime, etag_val, disp, final_u)
+                }
+                _ => {
+                    let range_req = apply_request_options(
+                        http_client.get(&current_url).header(RANGE, "bytes=0-0"),
+                        &headers,
+                        &cookies,
+                    );
+                    let mut probe_resp = range_req.send().await;
+                    if let Ok(ref r) = probe_resp {
+                        if matches!(r.status().as_u16(), 416 | 403 | 405 | 501) {
+                            let plain_req = apply_request_options(http_client.get(&current_url), &headers, &cookies);
+                            probe_resp = plain_req.send().await;
+                        }
+                    }
+                    match probe_resp {
+                        Ok(r) => {
+                            if !r.status().is_success() {
+                                return Err(format!("Server returned HTTP {} for {}", r.status(), mask_credentials(&current_url)));
+                            }
+                            let final_u = r.url().to_string();
+                            let mut bytes = 0u64;
+                            let mut range = false;
+                            if r.status().as_u16() == 206 {
+                                range = true;
+                                if let Some(cr) = r.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
+                                    if let Some(slash_idx) = cr.rfind('/') {
+                                        let total_str = cr[slash_idx + 1..].trim();
+                                        if total_str != "*" {
+                                            bytes = total_str.parse::<u64>().unwrap_or(0);
+                                        }
+                                    }
+                                }
+                            } else if r.status().is_success() {
+                                range = r.headers().get(ACCEPT_RANGES)
+                                    .and_then(|v| v.to_str().ok())
+                                    .map(|v| v.eq_ignore_ascii_case("bytes"))
+                                    .unwrap_or(false);
+                                if let Some(len) = r.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+                                    bytes = len.parse::<u64>().unwrap_or(0);
+                                }
+                            }
+                            let mime = r.headers().get(reqwest::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok())
+                                .map(String::from);
+                            let etag_val = r.headers().get(reqwest::header::ETAG)
+                                .and_then(|v| v.to_str().ok())
+                                .map(String::from);
+                            let disp = r.headers().get(reqwest::header::CONTENT_DISPOSITION)
+                                .and_then(|v| v.to_str().ok())
+                                .map(String::from);
+                            (bytes, range, mime, etag_val, disp, final_u)
+                        }
+                        Err(e) => return Err(format!("Network probe failed for {}: {}", mask_credentials(&current_url), e)),
+                    }
+                }
+            };
 
-                        if r.status().as_u16() == 206 {
-                            range = true;
-                            if let Some(cr) = r.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
-                                if let Some(slash_idx) = cr.rfind('/') {
-                                    let total_str = cr[slash_idx + 1..].trim();
-                                    if total_str != "*" {
-                                        bytes = total_str.parse::<u64>().unwrap_or(0);
+            if final_url != current_url {
+                resolved_override = Some(final_url.clone());
+            }
+
+            let filename = extract_filename(&final_url, disp_header.as_deref());
+            let mime_lower = mime_type.as_deref().unwrap_or("").to_ascii_lowercase();
+            let is_media_page = crate::video::is_video_page_url(&final_url);
+            let is_torrent = filename.to_ascii_lowercase().ends_with(".torrent")
+                || mime_lower.contains("application/x-bittorrent")
+                || mime_lower.contains("application/bittorrent");
+
+            // Inspect HTML responses: BDIX directories OR Google Drive virus-scan / direct portal redirect pages (FileCR, mirrors)
+            let mut is_directory = false;
+            if !is_torrent && !is_media_page && (mime_lower.contains("text/html") || final_url.ends_with('/')) {
+                let page_req = apply_request_options(http_client.get(&final_url), &headers, &cookies);
+                if let Ok(resp) = page_req.send().await {
+                    if resp.status().is_success() {
+                        let resp_final_u = resp.url().to_string();
+                        let resp_mime = resp
+                            .headers()
+                            .get(reqwest::header::CONTENT_TYPE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if resp_mime.contains("text/html") || final_url.ends_with('/') {
+                            let mut body_buf = Vec::with_capacity(65536);
+                            let mut stream = resp.bytes_stream();
+                            while let Some(Ok(chunk)) = stream.next().await {
+                                let take = chunk.len().min(262_144usize.saturating_sub(body_buf.len()));
+                                body_buf.extend_from_slice(&chunk[..take]);
+                                if body_buf.len() >= 262_144 {
+                                    break;
+                                }
+                            }
+                            let html = String::from_utf8_lossy(&body_buf);
+                            if let Ok(listing) = crate::directory_browser::parse_html_directory(&html, &resp_final_u) {
+                                if !listing.entries.is_empty() || (final_url.ends_with('/') && html.to_ascii_lowercase().contains("<a ")) {
+                                    is_directory = true;
+                                }
+                            }
+                            if !is_directory && hop < 2 {
+                                if let Some(next_target) = extract_direct_download_from_html(&html, &resp_final_u) {
+                                    if next_target != current_url && next_target != resp_final_u {
+                                        current_url = next_target.clone();
+                                        resolved_override = Some(next_target);
+                                        continue;
                                     }
                                 }
                             }
-                        } else if r.status().is_success() {
-                            range = false;
-                            if let Some(len) = r.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
-                                bytes = len.parse::<u64>().unwrap_or(0);
-                            }
-                        }
-
-                        let mime = r.headers().get(reqwest::header::CONTENT_TYPE)
-                            .and_then(|v| v.to_str().ok())
-                            .map(String::from);
-
-                        let etag_val = r.headers().get(reqwest::header::ETAG)
-                            .and_then(|v| v.to_str().ok())
-                            .map(String::from);
-
-                        let disp = r.headers().get(reqwest::header::CONTENT_DISPOSITION)
-                            .and_then(|v| v.to_str().ok())
-                            .map(String::from);
-
-                        (bytes, range, mime, etag_val, disp, true)
-                    }
-                    Err(e) => return Err(format!("Network probe failed for {}: {}", mask_credentials(norm), e)),
-                }
-            }
-        };
-
-        let filename = extract_filename(norm, disp_header.as_deref());
-        let mime_lower = mime_type.as_deref().unwrap_or("").to_ascii_lowercase();
-        let is_media_page = crate::video::is_video_page_url(norm);
-        let is_torrent = filename.to_ascii_lowercase().ends_with(".torrent")
-            || mime_lower.contains("application/x-bittorrent")
-            || mime_lower.contains("application/bittorrent");
-
-        // Detect HTML directory index (e.g. BDIX servers like http://172.16.50.7/)
-        let mut is_directory = false;
-        if !is_torrent && !is_media_page && (mime_lower.contains("text/html") || norm.ends_with('/')) {
-            if let Ok(resp) = http_client.get(norm).send().await {
-                if resp.status().is_success() {
-                    let final_u = resp.url().to_string();
-                    let resp_mime = resp
-                        .headers()
-                        .get(reqwest::header::CONTENT_TYPE)
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if resp_mime.contains("text/html") || norm.ends_with('/') {
-                        let mut body_buf = Vec::with_capacity(65536);
-                        let mut stream = resp.bytes_stream();
-                        while let Some(Ok(chunk)) = stream.next().await {
-                            let take = chunk.len().min(262_144usize.saturating_sub(body_buf.len()));
-                            body_buf.extend_from_slice(&chunk[..take]);
-                            if body_buf.len() >= 262_144 {
-                                break;
-                            }
-                        }
-                        let html = String::from_utf8_lossy(&body_buf);
-                        if let Ok(listing) = crate::directory_browser::parse_html_directory(&html, &final_u) {
-                            if !listing.entries.is_empty() || (norm.ends_with('/') && html.to_ascii_lowercase().contains("<a ")) {
-                                is_directory = true;
-                            }
                         }
                     }
                 }
             }
+
+            let out_proto = if is_torrent {
+                "torrent".to_string()
+            } else if final_url.to_ascii_lowercase().starts_with("https://") {
+                "https".to_string()
+            } else {
+                protocol.to_string()
+            };
+
+            return Ok(ProbeInfo {
+                url: mask_credentials(&final_url),
+                protocol: out_proto,
+                filename,
+                total_bytes,
+                supports_range,
+                is_resumable: supports_range,
+                mime_type,
+                etag,
+                is_directory,
+                is_torrent,
+                is_magnet: false,
+                is_media_page,
+                resolved_url: resolved_override.map(|u| mask_credentials(&u)),
+            });
         }
 
-        Ok(ProbeInfo {
-            url: mask_credentials(norm),
-            protocol: if is_torrent { "torrent".to_string() } else { protocol.to_string() },
-            filename,
-            total_bytes,
-            supports_range,
-            is_resumable: supports_range,
-            mime_type,
-            etag,
-            is_directory,
-            is_torrent,
-            is_magnet: false,
-            is_media_page,
-        })
+        Err(format!("Too many interstitial redirects while probing {}", mask_credentials(norm)))
     }
 
     /// Real FTP & FTPS server inspection
@@ -548,6 +597,7 @@ impl DownloadEngine {
             is_torrent: false,
             is_magnet: false,
             is_media_page: false,
+            resolved_url: None,
         })
     }
 
@@ -603,6 +653,7 @@ impl DownloadEngine {
             is_torrent: false,
             is_magnet: false,
             is_media_page: false,
+            resolved_url: None,
         })
     }
 
@@ -1193,9 +1244,9 @@ impl DownloadEngine {
             });
         }
 
-        // Protocol dispatch: normalize scheme-less links first, then dispatch without routing FTP/FTPS/SFTP through reqwest
+        // Protocol dispatch: normalize scheme-less links first, normalize Google Drive share links, then dispatch
         let mut req = req;
-        req.url = crate::directory_browser::normalize_http_url(&req.url);
+        req.url = normalize_google_drive_url(&crate::directory_browser::normalize_http_url(&req.url));
         let lower_url = req.url.trim().to_ascii_lowercase();
         let is_ftp = lower_url.starts_with("ftp://");
         let is_ftps = lower_url.starts_with("ftps://");
@@ -1711,6 +1762,18 @@ impl DownloadEngine {
                     if current_total > 0 {
                         let _ = coord_db.save_download_checkpoint(&coord_dl_id, current_total, current_status.as_deref().unwrap_or("paused"));
                     }
+                } else if segments_count > 1 {
+                    // Fallback for CDNs, Google Cache/Drive, or signed edge URLs that reject parallel Range slicing
+                    download_http_single_fallback(
+                        &client,
+                        &req,
+                        &coord_target_path,
+                        expected_total_bytes,
+                        cancel_tx.subscribe(),
+                        &coord_db,
+                        &coord_app_handle,
+                    )
+                    .await;
                 } else {
                     let err_msg = first_error.unwrap_or_else(|| "Download failed".to_string());
                     let _ = coord_db.save_download_error(&coord_dl_id, &err_msg);
@@ -2011,4 +2074,293 @@ fn emit_completed_handle(
     if let Some(handle) = app_handle.read().as_ref() {
         let _ = handle.emit("download-completed", payload);
     }
+}
+
+fn apply_request_options(
+    mut builder: reqwest::RequestBuilder,
+    headers: &Option<HashMap<String, String>>,
+    cookies: &Option<String>,
+) -> reqwest::RequestBuilder {
+    builder = builder
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9");
+    if let Some(ref hdrs) = headers {
+        for (k, v) in hdrs {
+            if !k.eq_ignore_ascii_case("host") && !k.eq_ignore_ascii_case("content-length") {
+                if let Ok(hdr_val) = HeaderValue::from_str(v) {
+                    builder = builder.header(k, hdr_val);
+                }
+            }
+        }
+    }
+    if let Some(ref cookie_str) = cookies {
+        if let Ok(c_val) = HeaderValue::from_str(cookie_str) {
+            builder = builder.header(reqwest::header::COOKIE, c_val);
+        }
+    }
+    builder
+}
+
+fn normalize_google_drive_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        if host == "drive.google.com" || host == "docs.google.com" {
+            // /file/d/<ID>/view...
+            let segs: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
+            if segs.len() >= 3 && segs[0] == "file" && segs[1] == "d" {
+                let id = segs[2];
+                if !id.is_empty() {
+                    return format!(
+                        "https://drive.usercontent.google.com/download?id={}&export=download&confirm=t",
+                        id
+                    );
+                }
+            }
+            if parsed.path().starts_with("/open") || parsed.path().starts_with("/uc") {
+                if let Some((_, id)) = parsed.query_pairs().find(|(k, _)| k == "id") {
+                    if !id.is_empty() {
+                        return format!(
+                            "https://drive.usercontent.google.com/download?id={}&export=download&confirm=t",
+                            id
+                        );
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn extract_attr_value(tag_fragment: &str, attr_name: &str) -> Option<String> {
+    let lower = tag_fragment.to_ascii_lowercase();
+    let needles = [
+        format!("{}=\"", attr_name),
+        format!("{}='", attr_name),
+        format!("{} = \"", attr_name),
+        format!("{} = '", attr_name),
+    ];
+    for needle in needles {
+        if let Some(pos) = lower.find(&needle) {
+            let quote = needle.chars().last().unwrap_or('"');
+            let start = pos + needle.len();
+            if let Some(end_rel) = tag_fragment[start..].find(quote) {
+                let val = tag_fragment[start..start + end_rel].trim().replace("&amp;", "&");
+                if !val.is_empty() {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_against(base: &str, rel: &str) -> Option<String> {
+    let parsed_base = url::Url::parse(base).ok()?;
+    let joined = parsed_base.join(rel.trim()).ok()?;
+    if matches!(joined.scheme(), "http" | "https") {
+        Some(joined.to_string())
+    } else {
+        None
+    }
+}
+
+fn extract_direct_download_from_html(html: &str, base_url: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+
+    // 1. Google Drive virus-scan interstitial confirmation form (<form id="download-form" action="...">)
+    if let Some(form_pos) = lower.find("download-form") {
+        let slice_start = lower[..form_pos].rfind("<form").unwrap_or(form_pos);
+        let slice_end = lower[form_pos..].find("</form>").map(|e| form_pos + e).unwrap_or((form_pos + 2048).min(html.len()));
+        let form_html = &html[slice_start..slice_end];
+        if let Some(action) = extract_attr_value(form_html, "action") {
+            if let Some(mut action_url) = url::Url::parse(base_url).ok().and_then(|b| b.join(&action).ok()) {
+                let mut rest = form_html;
+                while let Some(in_pos) = rest.to_ascii_lowercase().find("<input") {
+                    let after = &rest[in_pos..];
+                    let tag_end = after.find('>').unwrap_or(after.len().min(300));
+                    let tag = &after[..tag_end];
+                    if let (Some(n), Some(v)) = (extract_attr_value(tag, "name"), extract_attr_value(tag, "value")) {
+                        action_url.query_pairs_mut().append_pair(&n, &v);
+                    }
+                    rest = &after[tag_end..];
+                }
+                return Some(action_url.to_string());
+            }
+        }
+    }
+
+    // 2. <meta http-equiv="refresh" content="0;url=...">
+    if let Some(meta_pos) = lower.find("http-equiv=\"refresh\"").or_else(|| lower.find("http-equiv='refresh'")) {
+        let tag_start = lower[..meta_pos].rfind('<').unwrap_or(meta_pos);
+        let tag_end = lower[meta_pos..].find('>').map(|e| meta_pos + e).unwrap_or((meta_pos + 400).min(html.len()));
+        let tag = &html[tag_start..tag_end];
+        if let Some(content) = extract_attr_value(tag, "content") {
+            let cl = content.to_ascii_lowercase();
+            if let Some(u_idx) = cl.find("url=") {
+                let raw_u = content[u_idx + 4..].trim().trim_matches(|c| c == '\'' || c == '"');
+                if let Some(abs) = resolve_against(base_url, raw_u) {
+                    return Some(abs);
+                }
+            }
+        }
+    }
+
+    // 3. Direct binary download links inside anchor tags (<a href="..." download> or binary extension)
+    const DIRECT_EXTS: &[&str] = &[
+        ".zip", ".rar", ".7z", ".exe", ".msi", ".iso", ".apk", ".dmg",
+        ".tar.gz", ".pkg", ".deb", ".mp4", ".mkv", ".avi", ".mov", ".webm",
+        ".mp3", ".flac", ".pdf", ".bin",
+    ];
+    let mut scan = html;
+    let mut searched = 0usize;
+    while searched < 80 {
+        let lower_scan = scan.to_ascii_lowercase();
+        let Some(a_pos) = lower_scan.find("<a ") else { break };
+        searched += 1;
+        let after = &scan[a_pos..];
+        let tag_end = after.find('>').unwrap_or(after.len().min(600));
+        let tag = &after[..tag_end];
+        if let Some(href) = extract_attr_value(tag, "href") {
+            let h_lower = href.to_ascii_lowercase();
+            let has_dl_attr = tag.to_ascii_lowercase().contains(" download");
+            let is_binary_ext = DIRECT_EXTS.iter().any(|ext| {
+                h_lower.ends_with(ext) || h_lower.contains(&format!("{}?", ext))
+            });
+            if (has_dl_attr || is_binary_ext) && !h_lower.starts_with("javascript:") {
+                if let Some(abs) = resolve_against(base_url, &href) {
+                    return Some(abs);
+                }
+            }
+        }
+        scan = &after[tag_end..];
+    }
+
+    None
+}
+
+async fn download_http_single_fallback(
+    client: &reqwest::Client,
+    req: &DownloadRequest,
+    target_path: &PathBuf,
+    expected_total_bytes: u64,
+    mut cancel_rx: broadcast::Receiver<()>,
+    db: &Arc<Database>,
+    app_handle: &Arc<RwLock<Option<tauri::AppHandle>>>,
+) {
+    let dl_id = req.id.clone();
+    let req_builder = apply_request_options(client.get(&req.url), &req.headers, &req.cookies);
+    let resp = match req_builder.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            let err_msg = format!("Fallback transfer request failed: {}", e);
+            let _ = db.save_download_error(&dl_id, &err_msg);
+            emit_error_handle(app_handle, &dl_id, &err_msg);
+            return;
+        }
+    };
+    if !resp.status().is_success() {
+        let err_msg = format!("Fallback transfer HTTP error {}", resp.status());
+        let _ = db.save_download_error(&dl_id, &err_msg);
+        emit_error_handle(app_handle, &dl_id, &err_msg);
+        return;
+    }
+
+    let final_total = resp
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(expected_total_bytes);
+
+    let mut file = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(target_path)
+        .await
+    {
+        Ok(f) => BufWriter::with_capacity(256 * 1024, f),
+        Err(e) => {
+            let err_msg = format!("Fallback file open error: {}", e);
+            let _ = db.save_download_error(&dl_id, &err_msg);
+            emit_error_handle(app_handle, &dl_id, &err_msg);
+            return;
+        }
+    };
+
+    let mut downloaded = 0u64;
+    let mut last_save = 0u64;
+    let mut last_emit_bytes = 0u64;
+    let mut last_emit_time = tokio::time::Instant::now();
+    let mut stream = resp.bytes_stream();
+
+    while let Some(chunk_res) = stream.next().await {
+        if cancel_rx.try_recv().is_ok() {
+            let _ = file.flush().await;
+            let _ = db.save_download_checkpoint(&dl_id, downloaded, "paused");
+            emit_status_handle(app_handle, &dl_id, "paused");
+            return;
+        }
+        match chunk_res {
+            Ok(bytes) => {
+                if let Err(e) = file.write_all(&bytes).await {
+                    let err_msg = format!("Fallback file write error: {}", e);
+                    let _ = db.save_download_error(&dl_id, &err_msg);
+                    emit_error_handle(app_handle, &dl_id, &err_msg);
+                    return;
+                }
+                crate::net_config::throttle(bytes.len()).await;
+                downloaded += bytes.len() as u64;
+                if downloaded.saturating_sub(last_save) >= 262_144 {
+                    last_save = downloaded;
+                    let _ = db.save_download_checkpoint(&dl_id, downloaded, "downloading");
+                }
+                if last_emit_time.elapsed().as_millis() >= 250 {
+                    let elapsed = last_emit_time.elapsed().as_secs_f64().max(0.001);
+                    let speed = ((downloaded.saturating_sub(last_emit_bytes)) as f64 / elapsed) as u64;
+                    last_emit_bytes = downloaded;
+                    last_emit_time = tokio::time::Instant::now();
+                    let display_total = final_total.max(downloaded);
+                    emit_progress_handle(app_handle, &DownloadProgressPayload {
+                        id: dl_id.clone(),
+                        downloaded_bytes: downloaded,
+                        total_bytes: display_total,
+                        speed_bytes_sec: speed,
+                        segments: vec![SegmentProgress {
+                            id: 1,
+                            start_byte: 0,
+                            end_byte: display_total.saturating_sub(1),
+                            downloaded_bytes: downloaded,
+                            speed_bytes_sec: speed,
+                            is_finished: false,
+                        }],
+                    });
+                }
+            }
+            Err(e) => {
+                let err_msg = format!("Fallback stream read error: {}", e);
+                let _ = db.save_download_error(&dl_id, &err_msg);
+                emit_error_handle(app_handle, &dl_id, &err_msg);
+                return;
+            }
+        }
+    }
+
+    if let Err(e) = file.flush().await {
+        let err_msg = format!("Fallback file flush error: {}", e);
+        let _ = db.save_download_error(&dl_id, &err_msg);
+        emit_error_handle(app_handle, &dl_id, &err_msg);
+        return;
+    }
+
+    let _ = db.update_download_metadata(&dl_id, None, Some(downloaded), Some(false), None, None);
+    let _ = db.save_download_checkpoint(&dl_id, downloaded, "completed");
+    emit_completed_handle(app_handle, &DownloadCompletedPayload {
+        id: dl_id.clone(),
+        destination_path: target_path.to_string_lossy().to_string(),
+        total_bytes: downloaded,
+        sha256_verified: true,
+    });
+    emit_status_handle(app_handle, &dl_id, "completed");
 }

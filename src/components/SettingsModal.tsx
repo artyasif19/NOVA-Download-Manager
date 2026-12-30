@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { AppSettings, DownloadItem } from '../types/download';
 import { isTranslucentTheme } from '../utils/theme';
+import { LANGUAGE_PACK, tr } from '../i18n/translations';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -152,7 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>General</span>
+              <span>{tr(settings.language, 'tabGeneral')}</span>
             </button>
 
             <button
@@ -164,7 +165,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <DownloadCloud className="w-3.5 h-3.5" />
-              <span>Downloads</span>
+              <span>{tr(settings.language, 'tabDownloads')}</span>
             </button>
 
             <button
@@ -176,7 +177,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Connections</span>
+              <span>{tr(settings.language, 'tabConnections')}</span>
             </button>
 
             <button
@@ -188,7 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <Palette className="w-3.5 h-3.5" />
-              <span>Appearance</span>
+              <span>{tr(settings.language, 'tabAppearance')}</span>
             </button>
 
             <button
@@ -200,7 +201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Privacy & Storage</span>
+              <span>{tr(settings.language, 'tabPrivacy')}</span>
             </button>
 
             <div className="pt-2 my-1 border-t border-white/[0.06]" />
@@ -214,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <User className="w-3.5 h-3.5" />
-              <span>About Developer</span>
+              <span>{tr(settings.language, 'tabAbout')}</span>
             </button>
           </div>
 
@@ -223,6 +224,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'general' && (
               <div className="space-y-4">
                 <div className="space-y-3">
+                  <div className="pb-3 border-b border-white/[0.06] space-y-1.5">
+                    <div className="font-medium text-slate-200">{tr(settings.language, 'languageLabel')}</div>
+                    <div className="text-[11px] text-slate-400">{tr(settings.language, 'languageNote')}</div>
+                    <select
+                      value={settings.language || 'en'}
+                      onChange={(e) => onUpdateSettings({ language: e.target.value })}
+                      className="w-full bg-[#0d1016] border border-white/[0.1] rounded-md px-2.5 py-1.5 text-xs text-slate-200 cursor-pointer"
+                    >
+                      {LANGUAGE_PACK.map((l) => (
+                        <option key={l.code} value={l.code} className="bg-slate-900 text-slate-100">
+                          {l.nativeName} — {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">
+                    <div>
+                      <div className="font-medium text-slate-200">{tr(settings.language, 'showWelcomeLabel')}</div>
+                      <div className="text-[11px] text-slate-400">Display the welcome card when NOVA launches</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.showWelcomeOnStartup !== false}
+                      onChange={(e) => onUpdateSettings({ showWelcomeOnStartup: e.target.checked })}
+                      className="rounded border-white/20 bg-slate-800 text-cyan-500 cursor-pointer"
+                    />
+                  </div>
+
                   <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">
                     <div>
                       <div className="font-medium text-slate-200">Start with Windows</div>
@@ -573,15 +603,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'appearance' && (
               <div className="space-y-4">
                 <div>
-                  <label className="font-medium text-slate-200 block mb-2">App Theme</label>
+                  <label className="font-medium text-slate-200 block mb-2">{tr(settings.language, 'appTheme')}</label>
                   <div className="grid grid-cols-2 gap-2">
                     {([
-                      { id: 'dark', name: 'Dark', note: 'Classic NOVA black', bg: 'linear-gradient(135deg,#0c0e12,#171b24)', fg: '#e2e8f0', blur: '6px' },
-                      { id: 'light', name: 'Light', note: 'Clean white', bg: 'linear-gradient(135deg,#ffffff,#e6ebf4)', fg: '#0f172a', blur: '6px' },
+                      { id: 'crystal-light', name: 'Crystal Liquid Glass Light', note: 'iOS 27 style refractive crystal glass & pastel blur', bg: 'radial-gradient(circle at 20% 25%,#7dd3fc,transparent 58%),radial-gradient(circle at 80% 78%,#f9a8d4,transparent 58%),linear-gradient(135deg,#e0f2fe,#f3e8ff)', fg: '#0f172a', blur: '16px' },
+                      { id: 'crystal-dark', name: 'Crystal Liquid Glass Dark', note: 'iOS 27 style prismatic crystal glass on deep glow', bg: 'radial-gradient(circle at 20% 25%,#38bdf8,transparent 55%),radial-gradient(circle at 80% 75%,#c084fc,transparent 55%),linear-gradient(135deg,#070b18,#1e1b4b)', fg: '#ffffff', blur: '16px' },
                       { id: 'liquid-dark', name: 'Liquid Blur Dark', note: 'Extra-soft dreamy frosted glass & drifting glow', bg: 'radial-gradient(circle at 20% 25%,#22d3ee,transparent 55%),radial-gradient(circle at 80% 75%,#a855f7,transparent 55%),linear-gradient(135deg,#090d1a,#1e1b4b)', fg: '#ffffff', blur: '14px' },
                       { id: 'liquid-light', name: 'Liquid Blur Light', note: 'Soft pastel milky blur with glowing depth', bg: 'radial-gradient(circle at 22% 25%,#7dd3fc,transparent 58%),radial-gradient(circle at 80% 78%,#f9a8d4,transparent 58%),linear-gradient(135deg,#e0f2fe,#ede9fe)', fg: '#0f172a', blur: '14px' },
                       { id: 'glass-dark', name: 'Liquid Glass Dark', note: 'Crisp frosted glass on a night gradient', bg: 'linear-gradient(135deg,#0e7490 0%,#5b21b6 55%,#9f1239 100%)', fg: '#ffffff', blur: '8px' },
                       { id: 'glass-light', name: 'Liquid Glass Light', note: 'Crisp frosted glass on a pastel gradient', bg: 'linear-gradient(135deg,#7dd3fc 0%,#c4b5fd 55%,#fbcfe8 100%)', fg: '#0f172a', blur: '8px' },
+                      { id: 'dark', name: 'Dark', note: 'Classic NOVA black', bg: 'linear-gradient(135deg,#0c0e12,#171b24)', fg: '#e2e8f0', blur: '6px' },
+                      { id: 'light', name: 'Light', note: 'Clean white', bg: 'linear-gradient(135deg,#ffffff,#e6ebf4)', fg: '#0f172a', blur: '6px' },
                     ] as const).map((t) => (
                       <button
                         key={t.id}
@@ -828,70 +860,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'about' && (
-              <div className="space-y-4">
-                {/* Developer Profile Header */}
-                <div className="flex items-center gap-3.5 pb-3 border-b border-white/[0.08]">
-                  <div className="relative">
-                    <div className="w-12 h-12 rounded-full bg-[#1b2230] border border-white/[0.12] flex items-center justify-center text-slate-100 font-bold text-base shadow-inner">
-                      A
-                    </div>
-                    <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ${accentClasses.bg} border-2 border-[#141822] flex items-center justify-center`}>
-                      <span className="w-1 h-1 rounded-full bg-slate-950" />
-                    </div>
+              <div className="space-y-5 py-3 text-center">
+                <div className="flex flex-col items-center gap-3">
+                  <div className="w-14 h-14 rounded-2xl bg-[#1b2230] border border-white/[0.16] flex items-center justify-center shadow-lg">
+                    <img src="/nova-logo.png" alt="NOVA" className="w-10 h-10 rounded-xl" draggable={false} />
                   </div>
-
                   <div>
-                    <h4 className="text-sm font-semibold text-slate-100">Asif</h4>
-                    <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-                      <span>Developer</span>
-                      <span className="text-slate-400">·</span>
-                      <span>26 years old</span>
-                      <span className="text-slate-400">·</span>
-                      <span className="flex items-center gap-1">
-                        <MapPin className="w-2.5 h-2.5 text-slate-400" />
-                        <span>Bangladesh</span>
-                      </span>
-                    </div>
+                    <h4 className="text-base font-bold text-slate-100">NOVA Download Manager</h4>
+                    <p className="text-xs font-medium text-slate-300 mt-1">{tr(settings.language, 'developedBy')}</p>
                   </div>
                 </div>
 
-                {/* Bio text */}
-                <div className="space-y-3 leading-relaxed text-[12px] text-slate-300">
-                  <p>
-                    Hi, I'm Asif, a 26-year-old developer and technology enthusiast from Bangladesh. I graduated in 2023 with a Bachelor of Business Studies (BBS) from Chandpur Government College. I'm passionate about technology, software development, digital creativity, and building useful applications with clean design and a great user experience.
-                  </p>
-                  <p className="text-slate-400">
-                    I created this application to provide a simple, efficient, and ad-free experience without unnecessary bloatware.
-                  </p>
-                </div>
-
-                {/* Education & Info card */}
-                <div className="p-3 bg-[#0d1016] border border-white/[0.06] rounded-lg space-y-2 text-[11px] font-mono text-slate-400">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Education:</span>
-                    <span className="text-slate-200">BBS (2023) · Chandpur Govt. College</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Philosophy:</span>
-                    <span className="text-slate-200">Zero bloatware · Local-first privacy</span>
-                  </div>
-                </div>
-
-                {/* Social Connect */}
-                <div className="pt-2 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400">Connect & Follow:</span>
+                <div className="p-4 bg-[#0d1016] border border-white/[0.08] rounded-xl space-y-2 max-w-sm mx-auto">
+                  <p className="text-xs text-slate-400">{tr(settings.language, 'forSupport')}</p>
                   <a
-                    href="https://www.instagram.com/artyasif19/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/20 text-slate-200 hover:text-white transition-all text-xs font-medium"
+                    href="mailto:artyasif19@gmail.com"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-slate-100 font-mono text-xs transition-all"
                   >
-                    <svg className="w-3.5 h-3.5 text-pink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect width="20" height="20" x="2" y="2" rx="5" ry="5"/>
-                      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/>
-                      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/>
-                    </svg>
-                    <span>@artyasif19</span>
+                    <span>artyasif19@gmail.com</span>
                     <ExternalLink className="w-3 h-3 text-slate-400" />
                   </a>
                 </div>
