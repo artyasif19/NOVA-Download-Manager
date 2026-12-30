@@ -10,10 +10,9 @@ Developed by **Asif** ([@artyasif19](https://github.com/artyasif19)) · Contact:
 
 ## Download & Install
 
-Grab the latest Windows installer from the **[Releases page](https://github.com/artyasif19/NOVA-Download-Manager/releases/latest)**:
-1. Download `NOVA Download Manager_..._x64-setup.exe`.
-2. Run the installer *(if Windows SmartScreen shows "Windows protected your PC" because the binary is not code-signed yet, click **More info → Run anyway**)*.
-3. Launch NOVA and optionally enable your browser extension in **Browser Bridge**.
+Grab the latest **Windows installer (`.exe`)** or **Android Mobile app (`.apk`)** from the **[Releases page](https://github.com/artyasif19/NOVA-Download-Manager/releases/latest)**:
+* **Windows 10/11 (64-bit):** Download `NOVA.Download.Manager_..._x64-setup.exe` and run it *(if Windows SmartScreen shows "Windows protected your PC", click **More info → Run anyway**)*.
+* **Android Mobile (Android 7.0+):** Download `NOVA.Download.Manager_..._android.apk`, allow installing from your browser/Files app, and open **NOVA** — supports **Share → NOVA** from Chrome/Android browsers, multi-connection HTTP/HTTPS downloads, Google Drive/CDN resolution, BDIX folder browsing, and HLS `.m3u8` streams saved straight to **Downloads/NOVA**.
 
 ---
 

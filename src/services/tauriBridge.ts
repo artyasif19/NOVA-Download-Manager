@@ -21,6 +21,27 @@ export function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && Boolean((window as any).__TAURI_INTERNALS__);
 }
 
+/**
+ * Checks if the application is running inside the native NOVA Android APK WebView bridge.
+ */
+export function isAndroidEnvironment(): boolean {
+  return typeof window !== 'undefined' && Boolean((window as any).NovaAndroid);
+}
+
+export function isNativeEngineEnvironment(): boolean {
+  return isTauriEnvironment() || isAndroidEnvironment();
+}
+
+export function takeAndroidSharedUrl(): string | null {
+  try {
+    const bridge = (window as any).NovaAndroid;
+    const raw = bridge?.takeSharedUrl?.();
+    return raw && String(raw).trim() ? String(raw).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface NativeDownloadRecord {
   id: string;
   url: string;
@@ -88,6 +109,23 @@ export async function setupNativeDownloadListeners(callbacks: {
   onError?: (payload: NativeErrorPayload) => void;
   onStatusChanged?: (payload: NativeStatusPayload) => void;
 }): Promise<() => void> {
+  if (isAndroidEnvironment()) {
+    const onProg = (e: Event) => callbacks.onProgress?.((e as CustomEvent<NativeProgressPayload>).detail);
+    const onComp = (e: Event) => callbacks.onCompleted?.((e as CustomEvent<NativeCompletedPayload>).detail);
+    const onErr = (e: Event) => callbacks.onError?.((e as CustomEvent<NativeErrorPayload>).detail);
+    const onStat = (e: Event) => callbacks.onStatusChanged?.((e as CustomEvent<NativeStatusPayload>).detail);
+    if (callbacks.onProgress) window.addEventListener('nova-android-progress', onProg);
+    if (callbacks.onCompleted) window.addEventListener('nova-android-completed', onComp);
+    if (callbacks.onError) window.addEventListener('nova-android-error', onErr);
+    if (callbacks.onStatusChanged) window.addEventListener('nova-android-status', onStat);
+    return () => {
+      window.removeEventListener('nova-android-progress', onProg);
+      window.removeEventListener('nova-android-completed', onComp);
+      window.removeEventListener('nova-android-error', onErr);
+      window.removeEventListener('nova-android-status', onStat);
+    };
+  }
+
   if (!isTauriEnvironment()) {
     return () => {};
   }
@@ -170,6 +208,63 @@ export async function invokeCommand<T>(cmd: string, args?: Record<string, any>):
       console.error(`[NOVA Native Engine Error] Command '${cmd}' failed:`, err);
       // Propagate the actual error without falling back to web endpoints
       throw new Error(typeof err === 'string' ? err : err?.message || `Native command '${cmd}' failed`);
+    }
+  }
+
+  if (isAndroidEnvironment()) {
+    const bridge = (window as any).NovaAndroid;
+    switch (cmd) {
+      case 'probe_target_url': {
+        const raw = bridge.probeUrl(
+          String(normalizedArgs?.url || ''),
+          JSON.stringify(normalizedArgs?.headers || {}),
+          String(normalizedArgs?.cookies || '')
+        );
+        const parsed = JSON.parse(raw || '{}');
+        if (parsed.error) throw new Error(parsed.error);
+        return parsed as T;
+      }
+      case 'start_download': {
+        const req = normalizedArgs?.request || {};
+        const res = bridge.startDownload(JSON.stringify(req));
+        const parsed = JSON.parse(res || '{}');
+        if (parsed.error) throw new Error(parsed.error);
+        return (parsed.id || req.id) as T;
+      }
+      case 'start_video_download': {
+        const req = normalizedArgs?.request || {};
+        const res = bridge.startVideoDownload(JSON.stringify(req));
+        const parsed = JSON.parse(res || '{}');
+        if (parsed.error) throw new Error(parsed.error);
+        return (parsed.id || req.id) as T;
+      }
+      case 'pause_download':
+        bridge.pauseDownload(String(normalizedArgs?.id || ''));
+        return undefined as T;
+      case 'resume_download':
+        bridge.resumeDownload(String(normalizedArgs?.id || ''));
+        return undefined as T;
+      case 'cancel_download':
+        bridge.cancelDownload(String(normalizedArgs?.id || ''));
+        return undefined as T;
+      case 'delete_download_item':
+        bridge.deleteDownloads(JSON.stringify([String(normalizedArgs?.id || '')]));
+        return undefined as T;
+      case 'get_all_downloads': {
+        const rawList = JSON.parse(bridge.getAllDownloadsJson?.() || '[]');
+        return (Array.isArray(rawList) ? rawList.map(mapRecordToDownloadItem) : []) as T;
+      }
+      case 'open_file':
+      case 'reveal_file':
+        bridge.openFile(String(normalizedArgs?.path || ''));
+        return undefined as T;
+      case 'open_url':
+        bridge.openExternalUrl?.(String(normalizedArgs?.url || ''));
+        return undefined as T;
+      case 'queue_download':
+        return String(normalizedArgs?.request?.id || '') as T;
+      default:
+        throw new Error(`Android command not supported: ${cmd}`);
     }
   }
 
@@ -256,6 +351,16 @@ export async function invokeCommand<T>(cmd: string, args?: Record<string, any>):
  * In dev preview mode: uses /api/downloads.
  */
 export async function fetchAllDownloads(): Promise<DownloadItem[]> {
+  if (isAndroidEnvironment()) {
+    try {
+      const raw = (window as any).NovaAndroid.getAllDownloadsJson?.();
+      const list = JSON.parse(raw || '[]');
+      return Array.isArray(list) ? list.map(mapRecordToDownloadItem) : [];
+    } catch {
+      return [];
+    }
+  }
+
   if (isTauriEnvironment()) {
     try {
       const records = await invoke<NativeDownloadRecord[]>('get_all_downloads');
@@ -299,8 +404,15 @@ export async function pickFolder(title = 'Select download folder'): Promise<stri
   }
 }
 
-/** The real Windows Downloads folder joined with "NOVA" (desktop app only). */
+/** The real Downloads folder joined with "NOVA" (desktop & Android). */
 export async function getNativeDefaultFolder(): Promise<string | null> {
+  if (isAndroidEnvironment()) {
+    try {
+      return (window as any).NovaAndroid.getDefaultDownloadDir?.() || null;
+    } catch {
+      return null;
+    }
+  }
   if (!isTauriEnvironment()) return null;
   try {
     const { downloadDir, join } = await import('@tauri-apps/api/path');
@@ -384,6 +496,16 @@ export async function browseRemoteDirectory(
     password?: string;
   }
 ): Promise<DirectoryListing> {
+  if (isAndroidEnvironment()) {
+    const raw = (window as any).NovaAndroid.browseDirectory(
+      url,
+      JSON.stringify(options?.headers || {}),
+      String(options?.cookies || '')
+    );
+    const parsed = JSON.parse(raw || '{}');
+    if (parsed.error) throw new Error(parsed.error);
+    return parsed as DirectoryListing;
+  }
   return invoke<DirectoryListing>('browse_remote_directory', {
     url,
     headers: options?.headers ?? null,
@@ -394,11 +516,25 @@ export async function browseRemoteDirectory(
 }
 
 export async function deleteDownloadsBatch(ids: string[]): Promise<number> {
+  if (isAndroidEnvironment()) {
+    try {
+      (window as any).NovaAndroid.deleteDownloads?.(JSON.stringify(ids));
+    } catch {}
+    return ids.length;
+  }
   if (!isTauriEnvironment()) return ids.length;
   return invoke<number>('delete_downloads_batch', { ids });
 }
 
 export async function deleteDownloadsByFilter(filter: 'unfinished' | 'completed' | 'paused_failed' | 'all'): Promise<string[]> {
+  if (isAndroidEnvironment()) {
+    try {
+      const raw = (window as any).NovaAndroid.deleteByFilter?.(filter);
+      return JSON.parse(raw || '[]');
+    } catch {
+      return [];
+    }
+  }
   if (!isTauriEnvironment()) return [];
   return invoke<string[]>('delete_downloads_by_filter', { filter });
 }
@@ -408,6 +544,14 @@ export async function computeFileSha256(filePath: string): Promise<string> {
 }
 
 export async function getDiskFreeSpace(path: string): Promise<number | null> {
+  if (isAndroidEnvironment()) {
+    try {
+      const b = Number((window as any).NovaAndroid.getFreeSpaceBytes?.() || 0);
+      return b > 0 ? b : null;
+    } catch {
+      return null;
+    }
+  }
   if (!isTauriEnvironment() || !path) return null;
   try {
     return await invoke<number>('get_disk_free_space', { path });

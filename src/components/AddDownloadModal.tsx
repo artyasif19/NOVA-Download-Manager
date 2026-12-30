@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { browseRemoteDirectory, classifyLink, DirectoryListing, invokeCommand, isTauriEnvironment, pickFolder, pickTorrentFile, probeVideo, resolutionName, VideoInfo } from '../services/tauriBridge';
+import { browseRemoteDirectory, classifyLink, DirectoryListing, invokeCommand, isNativeEngineEnvironment, isTauriEnvironment, pickFolder, pickTorrentFile, probeVideo, resolutionName, VideoInfo } from '../services/tauriBridge';
 import { detectProtocol, isPrivateOrLocalHost, normalizeSmartUrl } from '../services/protocolParser';
 import { 
   X, 
@@ -205,7 +205,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
 
   // Auto-probe HTTP / BDIX / FTP / SFTP links shortly after pasting so filename, size, or BDIX folders load automatically
   useEffect(() => {
-    if (!isOpen || !isTauriEnvironment() || isSpecial || dirLoading) return;
+    if (!isOpen || !isNativeEngineEnvironment() || isSpecial || dirLoading) return;
     const trimmed = url.trim();
     if (!trimmed || trimmed.length < 4) return;
     const norm = normalizeSmartUrl(trimmed);
@@ -242,7 +242,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
   };
 
   const openDirectoryBrowser = async (targetDirUrl: string) => {
-    if (!isTauriEnvironment()) return;
+    if (!isNativeEngineEnvironment()) return;
     setDirLoading(true);
     setProbeError('');
     try {
@@ -285,8 +285,8 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     setIsProbing(true);
     setProbeResult(null);
 
-    // Desktop app: probe through the native Rust engine (no browser CORS limits)
-    if (isTauriEnvironment()) {
+    // Desktop / Android app: probe through native engine (no browser CORS limits)
+    if (isNativeEngineEnvironment()) {
       try {
         const probeHdrs: Record<string, string> = {};
         if (customUserAgent.trim()) probeHdrs['User-Agent'] = customUserAgent.trim();
@@ -667,7 +667,7 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
                     Try as Video / Social Page (1,800+ sites)
                   </button>
                 )}
-                {/^(https?|ftp|ftps):\/\//i.test(url.trim()) && isTauriEnvironment() && (
+                                {/^(https?|ftp|ftps):\/\//i.test(url.trim()) && isNativeEngineEnvironment() && (
                   <button
                     type="button"
                     onClick={() => openDirectoryBrowser(url.trim())}

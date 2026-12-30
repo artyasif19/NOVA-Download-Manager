@@ -280,8 +280,89 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         </div>
       )}
 
-      {/* Table Container */}
-      <div className="flex-1 overflow-auto">
+      {/* Mobile Card List (< md) */}
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-2 md:hidden">
+        {sortedDownloads.length === 0 ? (
+          <div className="h-44 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+            <span>{tr(language, 'noDownloadsYet')}</span>
+            <button
+              onClick={onAddClick}
+              className={`px-3.5 py-1.5 rounded-full text-slate-950 font-semibold ${accentClasses.bg}`}
+            >
+              {tr(language, 'addUrl')}
+            </button>
+          </div>
+        ) : (
+          sortedDownloads.map((item) => {
+            const isSelected = selectedIds.has(item.id);
+            const pct = item.totalBytes > 0 ? Math.min(100, Math.floor((item.downloadedBytes / item.totalBytes) * 100)) : 0;
+            return (
+              <div
+                key={item.id}
+                onClick={() => onOpenDetails(item)}
+                className={`p-3 rounded-xl border transition-all space-y-2 ${
+                  isSelected
+                    ? 'bg-white/[0.09] border-white/30'
+                    : 'bg-[#121620] border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onToggleSelect(item.id, (e.nativeEvent as any).shiftKey)}
+                      className="rounded border-white/20 bg-slate-800 text-cyan-500 cursor-pointer shrink-0"
+                    />
+                    {getFileIcon(item.filename, item.category)}
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-100 truncate">{item.filename}</div>
+                      <div className="text-[10px] font-mono text-slate-400 truncate">
+                        {formatBytes(item.downloadedBytes)}{item.totalBytes > 0 ? ` / ${formatBytes(item.totalBytes)}` : ''}
+                        {item.status === 'downloading' ? ` · ${formatSpeed(item.speed)}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    {item.status === 'downloading' ? (
+                      <button onClick={() => onPause(item.id)} className="p-1.5 rounded-lg bg-white/[0.06] text-amber-400" title="Pause">
+                        <Pause className="w-3.5 h-3.5" />
+                      </button>
+                    ) : item.status === 'completed' ? (
+                      <button onClick={() => onOpenFile(item)} className="p-1.5 rounded-lg bg-white/[0.06] text-emerald-400" title="Open">
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button onClick={() => onResume(item.id)} className="p-1.5 rounded-lg bg-white/[0.06] text-cyan-400" title="Resume">
+                        <Play className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button onClick={() => onDelete(item.id)} className="p-1.5 rounded-lg bg-white/[0.06] text-rose-400" title="Delete">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      item.status === 'completed'
+                        ? 'bg-emerald-500'
+                        : item.status === 'error'
+                        ? 'bg-rose-500'
+                        : accentClasses.bg
+                    }`}
+                    style={{ width: `${item.status === 'completed' ? 100 : pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Table Container (>= md) */}
+      <div className="hidden md:block flex-1 overflow-auto">
         <table className="w-full border-collapse text-left select-none text-xs">
           {/* Header Row */}
           <thead className="bg-[#12161f] border-b border-white/[0.08] sticky top-0 z-20">

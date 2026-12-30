@@ -37,8 +37,9 @@ import {
 } from './services/storage';
 import { getAccentClasses, formatScheduledDateTime } from './utils/formatters';
 import { applyThemeToDocument, isTranslucentTheme } from './utils/theme';
+import { tr } from './i18n/translations';
 import { startRealDownload, pauseRealDownload, cancelRealDownload } from './services/realDownloader';
-import { UpdateInfo, checkForUpdate, updateYtdlp, classifyLink, readClipboardText, fetchAllDownloads, getNativeDefaultFolder, invokeCommand, isTauriEnvironment, setAutostart, setupNativeDownloadListeners, deleteDownloadsBatch, deleteDownloadsByFilter } from './services/tauriBridge';
+import { UpdateInfo, checkForUpdate, updateYtdlp, classifyLink, readClipboardText, fetchAllDownloads, getNativeDefaultFolder, invokeCommand, isAndroidEnvironment, isNativeEngineEnvironment, isTauriEnvironment, setAutostart, setupNativeDownloadListeners, takeAndroidSharedUrl, deleteDownloadsBatch, deleteDownloadsByFilter } from './services/tauriBridge';
 import { listen } from '@tauri-apps/api/event';
 
 export default function App() {
@@ -83,14 +84,31 @@ export default function App() {
 
   const accentClasses = getAccentClasses(settings.accentColor);
 
-  // Desktop app: replace the placeholder download folder with the real Windows Downloads\NOVA folder
+  // Desktop & Android: replace placeholder download folder with the real Downloads/NOVA folder
   useEffect(() => {
-    if (!isTauriEnvironment()) return;
-    if (settings.defaultFolder !== 'C:\\Downloads\\NOVA') return;
+    if (!isNativeEngineEnvironment()) return;
+    if (settings.defaultFolder !== 'C:\\Downloads\\NOVA' && !settings.defaultFolder.startsWith('C:\\Users')) {
+      if (!isAndroidEnvironment()) return;
+    }
+    if (isAndroidEnvironment() && settings.defaultFolder.startsWith('/storage')) return;
+    if (!isAndroidEnvironment() && settings.defaultFolder !== 'C:\\Downloads\\NOVA') return;
     getNativeDefaultFolder().then((dir) => {
       if (dir) setSettings((prev) => ({ ...prev, defaultFolder: dir }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Android Share Sheet ("Share -> NOVA"): capture incoming shared URLs immediately
+  useEffect(() => {
+    if (!isAndroidEnvironment()) return;
+    const initial = takeAndroidSharedUrl();
+    if (initial) openAddWithLink(initial);
+    const onShare = (e: Event) => {
+      const shared = String((e as CustomEvent<string>).detail || '').trim();
+      if (shared) openAddWithLink(shared);
+    };
+    window.addEventListener('nova-android-share', onShare);
+    return () => window.removeEventListener('nova-android-share', onShare);
   }, []);
 
   // Requests coming from the browser extension (IDM-style dialogs)
@@ -539,9 +557,9 @@ export default function App() {
     };
   }, []);
 
-  // 4. LIVE TAURI EVENTS: Real-time progress, speed, segments, completion, and errors
+  // 4. LIVE ENGINE EVENTS: Real-time progress, speed, segments, completion, and errors (Desktop & Android)
   useEffect(() => {
-    if (!isTauriEnvironment()) return;
+    if (!isNativeEngineEnvironment()) return;
 
     let cleanupFn: (() => void) | undefined;
     setupNativeDownloadListeners({
@@ -1036,7 +1054,7 @@ export default function App() {
   const fullPathOf = (item: DownloadItem) => `${item.directory.replace(/[\\/]+$/, '')}\\${item.filename}`;
 
   const handleOpenFile = (item: DownloadItem) => {
-    if (!isTauriEnvironment()) {
+    if (!isNativeEngineEnvironment()) {
       showToast(`Opening file: ${item.filename}`);
       return;
     }
@@ -1044,7 +1062,7 @@ export default function App() {
   };
 
   const handleOpenFolder = (item: DownloadItem) => {
-    if (!isTauriEnvironment()) {
+    if (!isNativeEngineEnvironment()) {
       showToast(`Opening directory in Explorer: ${item.directory}`);
       return;
     }
@@ -1240,6 +1258,34 @@ export default function App() {
           />
         )}
       </div>
+
+      {/* Mobile Bottom Navigation Bar (< md) */}
+      <nav className="md:hidden shrink-0 bg-[#101319] border-t border-white/[0.08] px-2 py-1.5 flex items-center justify-around text-[11px] z-40">
+        <button
+          onClick={() => setActiveView('downloads')}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg ${activeView === 'downloads' ? `${accentClasses.text} font-semibold bg-white/[0.08]` : 'text-slate-400'}`}
+        >
+          <span>{tr(settings.language, 'downloads')}</span>
+        </button>
+        <button
+          onClick={() => setIsAddModalOpen(true)}
+          className={`px-3.5 py-1.5 rounded-full font-bold text-slate-950 ${accentClasses.bg} shadow-sm`}
+        >
+          + {tr(settings.language, 'addUrl')}
+        </button>
+        <button
+          onClick={() => setActiveView('video_sniffer')}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg ${activeView === 'video_sniffer' ? `${accentClasses.text} font-semibold bg-white/[0.08]` : 'text-slate-400'}`}
+        >
+          <span>{tr(settings.language, 'videoGrabber')}</span>
+        </button>
+        <button
+          onClick={() => setIsSettingsModalOpen(true)}
+          className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-slate-400"
+        >
+          <span>{tr(settings.language, 'settings')}</span>
+        </button>
+      </nav>
 
       {/* Modals */}
       <AddDownloadModal

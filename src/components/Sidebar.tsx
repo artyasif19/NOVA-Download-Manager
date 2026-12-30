@@ -131,7 +131,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <aside className="w-56 bg-[#0e1117] border-r border-white/[0.07] flex flex-col justify-between shrink-0 select-none overflow-y-auto">
+    <aside className="hidden md:flex w-56 bg-[#0e1117] border-r border-white/[0.07] flex-col justify-between shrink-0 select-none overflow-y-auto">
       <div className="p-2.5 space-y-4">
         {/* State Queues Navigation */}
         <div>

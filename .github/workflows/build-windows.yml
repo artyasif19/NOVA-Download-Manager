@@ -1,5 +1,4 @@
-
-name: Build NOVA for Windows
+name: Build NOVA for Windows & Android
 
 on:
   workflow_dispatch:
@@ -48,6 +47,7 @@ jobs:
 
       - name: TypeScript check
         run: npm run lint
+
       - name: Start NOVA test server
         shell: pwsh
         run: |
@@ -97,7 +97,6 @@ jobs:
           Copy-Item $ffprobe.FullName "src-tauri/binaries/ffprobe.exe"
           if (-not (Test-Path "src-tauri/binaries/yt-dlp.exe")) { throw "yt-dlp.exe download failed" }
 
-          # aria2 (torrent / magnet engine)
           Invoke-WebRequest -Uri "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip" -OutFile "aria2.zip"
           Expand-Archive -Path "aria2.zip" -DestinationPath "aria2-temp" -Force
           $aria = Get-ChildItem -Path "aria2-temp" -Recurse -Filter "aria2c.exe" | Select-Object -First 1
@@ -109,7 +108,6 @@ jobs:
         shell: pwsh
         working-directory: src-tauri
         run: |
-          # Extensions first: the Tauri build script checks that bundled resource paths exist
           New-Item -ItemType Directory -Force -Path "ext-chrome" | Out-Null
           New-Item -ItemType Directory -Force -Path "ext-firefox" | Out-Null
           Copy-Item "../extension/chrome/*" "ext-chrome/" -Recurse -Force
@@ -119,10 +117,10 @@ jobs:
           Copy-Item "target/release/nova_host.exe" "binaries/nova_host.exe" -Force
           Get-ChildItem -Recurse binaries | Select-Object FullName, Length | Format-Table -AutoSize
 
-      - name: Build NOVA application
+      - name: Build NOVA Windows application
         run: npm run tauri build
 
-      - name: Prepare installer
+      - name: Prepare Windows installer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
@@ -132,7 +130,7 @@ jobs:
             throw 'No installer was produced.'
           }
 
-      - name: Upload build artifacts
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-Windows-x64-release
@@ -140,13 +138,98 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Build frontend bundle for Android WebView
+        run: |
+          npm ci --include=optional
+          npm run build
+          mkdir -p android/app/src/main/assets/www
+          cp -r dist/* android/app/src/main/assets/www/
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build signed Android APK
+        shell: bash
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/nova-release.jks" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias nova \
+            -storepass nova261 -keypass nova261 \
+            -dname "CN=NOVA Download Manager, OU=Asif, O=NOVA, L=Dhaka, C=BD"
+
+          export NOVA_KEYSTORE_PATH="$RUNNER_TEMP/nova-release.jks"
+          export NOVA_KEYSTORE_PASS="nova261"
+          export NOVA_KEY_ALIAS="nova"
+
+          gradle -p android :app:assembleRelease --no-daemon
+
+          VERSION=$(node -e "console.log(require('./src-tauri/tauri.conf.json').version)")
+          mkdir -p android-artifacts
+          cp android/app/build/outputs/apk/release/app-release.apk "android-artifacts/NOVA.Download.Manager_${VERSION}_android.apk"
+          ls -lh android-artifacts
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Android-APK
+          path: android-artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-android]
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: NOVA-Windows-x64-release
+          path: all-release-assets
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: NOVA-Android-APK
+          path: all-release-assets
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $files = Get-ChildItem release-artifacts -File | ForEach-Object { $_.FullName }
+          $files = Get-ChildItem all-release-assets -File | ForEach-Object { $_.FullName }
           $tag = "${{ github.ref_name }}"
           $notes = "release/NOTES-$tag.md"
           if (Test-Path $notes) {

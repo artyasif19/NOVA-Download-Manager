@@ -1,6 +1,6 @@
 [package]
 name = "nova-download-manager"
-version = "2.6.0"
+version = "2.6.1"
 description = "High-performance, privacy-first Windows download manager inspired by IDM"
 authors = ["NOVA Core Team"]
 edition = "2021"

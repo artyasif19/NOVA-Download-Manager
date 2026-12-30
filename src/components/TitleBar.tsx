@@ -82,24 +82,24 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   return (
     <header data-tauri-drag-region className="h-10 bg-[#0c0e12] border-b border-white/[0.07] flex items-center justify-between px-3 select-none shrink-0 z-50">
       {/* App Branding & Window Identifier */}
-      <div className="flex items-center gap-2.5 min-w-[240px]">
+      <div className="flex items-center gap-2 sm:min-w-[200px] shrink-0">
         <img src="/nova-logo.png" alt="NOVA" className="w-6 h-6 rounded-md shadow-sm shadow-black/40" draggable={false} />
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold tracking-wide text-slate-100">
             NOVA
           </span>
-          <span className="text-[11px] font-medium text-slate-400">
+          <span className="hidden sm:inline text-[11px] font-medium text-slate-400">
             Download Manager
           </span>
-          <span className="text-[10px] text-slate-400 font-mono">
+          <span className="hidden sm:inline text-[10px] text-slate-400 font-mono">
             v{appVersion}
           </span>
         </div>
       </div>
 
       {/* Global Status & Search Box */}
-      <div className="flex items-center gap-4 flex-1 max-w-xl mx-4">
-        <div className="relative flex-1">
+      <div className="flex items-center gap-2 sm:gap-4 flex-1 max-w-xl mx-2 sm:mx-4 min-w-0">
+        <div className="relative flex-1 min-w-0">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -111,7 +111,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </div>
 
         {/* Global speed indicator */}
-        <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#141820] border border-white/[0.06] shrink-0">
+        <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#141820] border border-white/[0.06] shrink-0">
           <Activity className={`w-3.5 h-3.5 ${activeCount > 0 ? accentClasses.text : 'text-slate-400'}`} />
           <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums">
             <span className={activeCount > 0 ? 'text-slate-200 font-medium' : 'text-slate-400'}>
@@ -165,30 +165,32 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
 
-        {/* Windows Frame Window Buttons */}
-        <div className="flex items-center ml-2 border-l border-white/[0.08] pl-2 -mr-1">
-          <button
-            title="Minimize"
-            onClick={() => windowAction('minimize')}
-            className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] rounded transition-colors"
-          >
-            <Minus className="w-3 h-3" />
-          </button>
-          <button
-            title="Maximize"
-            onClick={() => windowAction('toggleMaximize')}
-            className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] rounded transition-colors"
-          >
-            <Square className="w-2.5 h-2.5" />
-          </button>
-          <button
-            title="Close"
-            onClick={() => windowAction('close')}
-            className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-white hover:bg-rose-600 rounded transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        {/* Windows Frame Window Buttons (Desktop only) */}
+        {isTauriEnvironment() && (
+          <div className="flex items-center ml-2 border-l border-white/[0.08] pl-2 -mr-1">
+            <button
+              title="Minimize"
+              onClick={() => windowAction('minimize')}
+              className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] rounded transition-colors"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <button
+              title="Maximize"
+              onClick={() => windowAction('toggleMaximize')}
+              className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] rounded transition-colors"
+            >
+              <Square className="w-2.5 h-2.5" />
+            </button>
+            <button
+              title="Close"
+              onClick={() => windowAction('close')}
+              className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-white hover:bg-rose-600 rounded transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );
