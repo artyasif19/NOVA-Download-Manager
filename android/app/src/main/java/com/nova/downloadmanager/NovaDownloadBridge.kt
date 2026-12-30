@@ -535,8 +535,9 @@ class NovaDownloadBridge(
                     var downloaded = 0L
                     var lastTime = System.currentTimeMillis()
                     var lastBytes = 0L
-                    var n: Int
-                    while (!task.cancelled.get() && input.read(buf).also { n = it } > 0) {
+                    while (!task.cancelled.get()) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
                         out.write(buf, 0, n)
                         downloaded += n
                         val now = System.currentTimeMillis()
@@ -622,8 +623,9 @@ class NovaDownloadBridge(
                         if (conn.responseCode in 200..299) {
                             conn.inputStream.use { input ->
                                 val buf = ByteArray(32768)
-                                var n: Int
-                                while (!task.cancelled.get() && input.read(buf).also { n = it } > 0) {
+                                while (!task.cancelled.get()) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
                                     out.write(buf, 0, n)
                                     totalDownloaded += n
                                 }
