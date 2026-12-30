@@ -1,98 +1,67 @@
 # NOVA Download Manager
 
-**A fast, modern download manager for Windows** with browser integration, video-site downloads, torrents and a clean glass-style interface.
+**A fast, modern, ad-free download manager for Windows** featuring multi-connection acceleration, Crystal Liquid Glass UI, smart browser stream sniffing, BDIX/FTP directory browsing, torrents, and a built-in multi-language pack.
 
-Made by [@artyasif19](https://github.com/artyasif19) · Licensed under MIT
+Developed by **Asif** ([@artyasif19](https://github.com/artyasif19)) · Contact: `artyasif19@gmail.com` · Licensed under MIT
 
-> **Status:** early public release (v2.5). It is tested mainly on Windows 11. Please report problems in [Issues](https://github.com/artyasif19/NOVA-Download-Manager/issues).
+> **Note:** Built for **Windows 10 & Windows 11 (64-bit)** using Microsoft Edge WebView2 (already pre-installed on Windows 11 and updated Windows 10). Report bugs or feedback in [Issues](https://github.com/artyasif19/NOVA-Download-Manager/issues).
 
-<!-- Add screenshots here: put images in docs/screenshots/ and link them, for example:
-![NOVA main window](docs/screenshots/main.png) -->
+---
 
-## Download
+## Download & Install
 
-Get the latest installer from the **[Releases page](https://github.com/artyasif19/NOVA-Download-Manager/releases/latest)**:
-download `NOVA Download Manager_…_x64-setup.exe`, run it, and follow the wizard.
+Grab the latest Windows installer from the **[Releases page](https://github.com/artyasif19/NOVA-Download-Manager/releases/latest)**:
+1. Download `NOVA Download Manager_..._x64-setup.exe`.
+2. Run the installer *(if Windows SmartScreen shows "Windows protected your PC" because the binary is not code-signed yet, click **More info → Run anyway**)*.
+3. Launch NOVA and optionally enable your browser extension in **Browser Bridge**.
 
-Windows may show *"Windows protected your PC"* because the installer is not code-signed yet. Click **More info → Run anyway**.
+---
 
-**Requirements:** Windows 10 or 11 (64-bit) with Microsoft Edge WebView2 (already part of Windows 11 and updated Windows 10).
+## Highlights
 
-## Features
+### High-Speed & Multi-Protocol Downloads
+* **Unified Auto-Detect Input:** Paste HTTP, HTTPS, FTP, FTPS, SFTP, BDIX (`172.16.50.7/...`), Torrent/Magnet, or video links into one box — NOVA detects the protocol automatically (even without `http://`).
+* **Multi-Segment Acceleration & Resilience:** Split downloads across up to 32 parallel connections with pause/resume, SHA-256 verification, proxy bypass for LAN/BDIX servers, Google Drive confirmation handling, CDN redirect resolution, and automatic single-stream fallback when CDNs disallow `Range`.
+* **Remote Directory Browser:** Browse HTTP/BDIX and FTP/FTPS folder listings directly inside NOVA and queue selected files.
+* **Bulk Management:** Multi-select (`Shift+Click`, `Ctrl+A`, `Delete`), **Delete Marked**, **Delete All Unfinished**, speed limiter, queue scheduler, and post-download actions (Sleep / Shutdown / Exit).
 
-**Downloads**
-- Multi-connection HTTP/HTTPS downloads with pause, resume and automatic categories
-- FTP, FTPS and SFTP
-- Queue that respects "max concurrent downloads", plus a scheduler
-- **Batch download** from a link pattern (`img[001-050].jpg`) or a pasted list of links
-- Overall **speed limiter** and **proxy** support (HTTP / SOCKS5)
-- Optional shutdown / sleep / exit when all downloads finish
+### Video Grabber & Smart Browser Extension
+* **1,800+ Supported Sites** (powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp) & FFmpeg): YouTube, Instagram, Threads, X/Twitter, Facebook, TikTok, Vimeo, Twitch, and more.
+* **IDM-Style Network Stream Sniffer:** Intercepts background `.m3u8` / `.mpd` / progressive video streams on embedded players with bitrate (`kbps`), resolution, codec, estimated size, and `Referer`/cookie forwarding.
+* **Right-Click "Force Download with NOVA":** Right-click links, custom download buttons, media players, or overlays on web portals and streaming hosts to send directly to NOVA's confirmation dialog.
+* **One-Click Multi-Browser Setup:** Automatically stages unpacked Chromium extensions and signed/packaged Firefox extensions across Chrome, Edge, Brave, Opera, Vivaldi, Arc, Comet, Helium, Firefox, Floorp, Zen, and LibreWolf.
 
-**Video sites** (powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp))
-- Paste a link from YouTube, Vimeo, TikTok, Instagram, X and many more
-- See **every available resolution** (SD → 8K, fps, HDR, codec, file size) and pick one, or audio only (MP3)
-- Built-in player to preview the video and choose the resolution
-- yt-dlp can be updated from inside NOVA
+### Torrents & Magnet Links
+* Built-in **Torrents tab** powered by [aria2](https://aria2.github.io/) with peers, trackers, files, seeding ratio, bandwidth limits, clipboard magnet capture, and browser cookie forwarding (supports private trackers such as TorrentBD).
 
-**Torrents and magnet links** (powered by [aria2](https://aria2.github.io/))
-- A qBittorrent-style **Torrents tab**: progress, seeds, peers, speeds, ETA, ratio, trackers, peers and file list
-- Right-click menu: start/stop, remove (with or without files), speed limits, seeding ratio, copy magnet link
-- Magnet links are detected from the clipboard and from web pages
+### Crystal Liquid Glass & Languages
+* **Themes:** **Crystal Liquid Glass (Light & Dark, iOS style)**, **Liquid Blur**, **Liquid Glass**, **Light**, and **Dark**, with drifting ambient orbs, live blur slider, background styles, custom colors, or your own wallpaper.
+* **Multi-Language Pack:** Built-in support for **English**, **বাংলা (বাংলাদেশ)**, **Tagalog (Pilipinas)**, and 12 additional languages (`es`, `hi`, `id`, `ar`, `pt`, `fr`, `de`, `ja`, `zh`, `ru`, `tr`, `vi`).
 
-**Browser integration**
-- Chrome, Edge, Brave and Firefox extensions
-- IDM-style *"Download File Info"* pop-up and a live progress window (speed meter, connections, ping)
-- Floating **Download** button on videos, with a list of resolutions
+---
 
-**Comfort**
-- Tray icon with quick actions, start with Windows, clipboard link detection
-- Dark, Light and **Liquid Glass** themes, gradients, custom colours and your own background picture
-- Internet speed test with ping and jitter ratings
-- In-app updates from GitHub Releases
+## Browser Extension Setup (One-Time)
 
-## Browser extension (one-time setup)
+NOVA stages unpacked/packaged extensions at `%LOCALAPPDATA%\NOVA\extension\`. Open **Browser Bridge** inside NOVA, or load manually:
+* **Chromium (Chrome / Edge / Brave / Opera / Vivaldi):** Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select `%LOCALAPPDATA%\NOVA\extension\chrome`.
+* **Firefox / Floorp / Zen:** Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → pick `manifest.json` in `%LOCALAPPDATA%\NOVA\extension\firefox` (or install `nova-firefox.xpi`).
 
-NOVA installs its extensions to `%LOCALAPPDATA%\NOVA\extension\`.
-Open NOVA → **Browser Bridge** tab → *Quick setup*, or:
+---
 
-1. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`)
-2. Turn on **Developer mode**
-3. Click **Load unpacked** and choose `%LOCALAPPDATA%\NOVA\extension\chrome`
+## Build from Source
 
-Firefox: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → choose `manifest.json` in `%LOCALAPPDATA%\NOVA\extension\firefox` (repeat after restarting Firefox).
-
-## Build from source
-
-Requirements: Node.js 20+, Rust (stable, MSVC toolchain) and the Tauri 2 prerequisites for Windows.
+Requirements: Node.js 20+, Rust (stable MSVC toolchain), and Windows Tauri 2 prerequisites.
 
 ```bash
 npm ci
-npm run tauri dev        # development
-npm run tauri build      # installer in src-tauri/target/release/bundle/nsis
+npm run tauri dev        # Development mode
+npm run tauri build      # Build Windows NSIS installer
 ```
 
-The video, ffmpeg and torrent tools are not stored in git. For a local build, put these files in `src-tauri/binaries/`:
-`yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, `aria2c.exe`, and `nova_host.exe` (built with `cargo build --release --bin nova_host`), and copy `extension/chrome` and `extension/firefox` to `src-tauri/ext-chrome` and `src-tauri/ext-firefox`.
-The GitHub Actions workflow in `.github/workflows/build-windows.yml` does all of this automatically.
+GitHub Actions (`.github/workflows/build-windows.yml`) automatically runs `npm run lint`, `npm test`, downloads `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe`, `aria2c.exe`, builds `nova_host.exe` + the NSIS setup `.exe`, and publishes a GitHub Release whenever a `v*` tag matching `tauri.conf.json` and `Cargo.toml` is pushed.
 
-### Publishing a release
+---
 
-1. Change the version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (they must match)
-2. Optionally write `release/NOTES-vX.Y.Z.md` with the release notes
-3. Commit, then create and push the tag `vX.Y.Z`
+## License & Notices
 
-The workflow builds the installer and publishes the GitHub Release. Installed copies of NOVA then offer the update.
-
-## Built with
-
-Tauri 2 (Rust) · React 19 + TypeScript · Vite · Tailwind CSS · SQLite · reqwest / tokio · yt-dlp · FFmpeg · aria2
-
-Third-party licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Responsible use
-
-NOVA is a tool. Only download content you own or have permission to save, and respect the terms of the websites you use. Video downloads from sites that forbid it, protected (DRM) streams and copyrighted torrents are the user's responsibility. DRM-protected videos are not supported.
-
-## License
-
-MIT — see [LICENSE](LICENSE). Bundled tools keep their own licenses (see the notices file).
+MIT License — see [LICENSE](LICENSE). Bundled third-party tools retain their respective licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Please use NOVA responsibly and only download content you have permission to save.

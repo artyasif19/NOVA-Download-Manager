@@ -288,9 +288,12 @@ export const AddDownloadModal: React.FC<AddDownloadModalProps> = ({
     // Desktop app: probe through the native Rust engine (no browser CORS limits)
     if (isTauriEnvironment()) {
       try {
+        const probeHdrs: Record<string, string> = {};
+        if (customUserAgent.trim()) probeHdrs['User-Agent'] = customUserAgent.trim();
         const info = await invokeCommand<any>('probe_target_url', {
           url: targetUrl,
-          headers: Object.keys(parsedHeaders).length > 0 ? parsedHeaders : undefined,
+          headers: Object.keys(probeHdrs).length > 0 ? probeHdrs : undefined,
+          cookies: customCookies.trim() || undefined,
         });
         const finalTarget = info.resolved_url || info.url;
         if (finalTarget && finalTarget !== targetUrl && !finalTarget.includes('********')) {
