@@ -1,6 +1,6 @@
 [package]
 name = "nova-download-manager"
-version = "2.6.2"
+version = "2.6.3"
 description = "Fast, multi-connection download manager built with Rust and Tauri 2"
 authors = ["Asif"]
 edition = "2021"

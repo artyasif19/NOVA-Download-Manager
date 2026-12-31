@@ -120,7 +120,8 @@ export default function App() {
     const initial = takeAndroidSharedUrl();
     if (initial) openAddWithLink(initial);
     const onShare = (e: Event) => {
-      const shared = String((e as CustomEvent<string>).detail || '').trim();
+      const det = (e as CustomEvent<any>).detail;
+      const shared = String(typeof det === 'string' ? det : det?.url || '').trim();
       if (shared) openAddWithLink(shared);
     };
     window.addEventListener('nova-android-share', onShare);
@@ -401,9 +402,9 @@ export default function App() {
   // Tracks active in-flight real stream tasks to prevent duplicate downloads
   const activeTransfersRef = useRef<Set<string>>(new Set());
 
-  // 1. WEB PREVIEW DOWNLOAD WORKER: (Only runs in dev/browser preview; in native desktop, Rust engine executes transfers)
+  // 1. WEB PREVIEW DOWNLOAD WORKER: (Only runs in dev/browser preview; desktop Rust & Android Kotlin engines execute native transfers)
   useEffect(() => {
-    if (isTauriEnvironment()) {
+    if (isNativeEngineEnvironment()) {
       return;
     }
 
@@ -1027,7 +1028,7 @@ export default function App() {
         await startNativeDownload(item);
         showToast(`Started: ${item.filename}`);
       } else {
-        if (item.status === 'queued' && isTauriEnvironment()) {
+        if (item.status === 'queued' && isNativeEngineEnvironment()) {
           await queueNativeDownload(item);
         }
         showToast(`Queued: ${item.filename}`);
@@ -1067,7 +1068,11 @@ export default function App() {
     handleAddDownload(item, true);
   };
 
-  const fullPathOf = (item: DownloadItem) => `${item.directory.replace(/[\\/]+$/, '')}\\${item.filename}`;
+  const fullPathOf = (item: DownloadItem) => {
+    const dir = item.directory.replace(/[\\/]+$/, '');
+    const sep = dir.includes('/') && !dir.includes('\\') ? '/' : '\\';
+    return `${dir}${sep}${item.filename}`;
+  };
 
   const handleOpenFile = (item: DownloadItem) => {
     if (!isNativeEngineEnvironment()) {

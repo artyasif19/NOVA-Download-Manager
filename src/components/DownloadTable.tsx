@@ -16,6 +16,10 @@ import {
   Check, 
   AlertTriangle, 
   Film, 
+  Music,
+  Smartphone,
+  Image as ImageIcon,
+  Magnet,
   FileText, 
   Archive, 
   AppWindow, 
@@ -137,19 +141,31 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     return sortDirection === 'asc' ? comparison : -comparison;
   });
 
-  const getFileIcon = (filename: string, category: string) => {
+  const getFileIcon = (filename: string, _category: string) => {
     const ext = getFileExtension(filename);
-    if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'mp3', 'flac'].includes(ext)) {
-      return <Film className="w-4 h-4 text-purple-400 shrink-0" />;
+    if (ext === 'apk' || ext === 'xapk' || ext === 'apks') {
+      return <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />;
     }
-    if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt'].includes(ext)) {
+    if (['mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'opus'].includes(ext)) {
+      return <Music className="w-4 h-4 text-violet-400 shrink-0" />;
+    }
+    if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v'].includes(ext)) {
+      return <Film className="w-4 h-4 text-cyan-400 shrink-0" />;
+    }
+    if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'svg'].includes(ext)) {
+      return <ImageIcon className="w-4 h-4 text-pink-400 shrink-0" />;
+    }
+    if (ext === 'torrent') {
+      return <Magnet className="w-4 h-4 text-emerald-400 shrink-0" />;
+    }
+    if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'epub', 'txt'].includes(ext)) {
       return <FileText className="w-4 h-4 text-blue-400 shrink-0" />;
     }
-    if (['zip', 'rar', '7z', 'iso', 'tar', 'gz'].includes(ext)) {
+    if (['zip', 'rar', '7z', 'iso', 'tar', 'gz', 'bz2', 'xz'].includes(ext)) {
       return <Archive className="w-4 h-4 text-amber-400 shrink-0" />;
     }
-    if (['exe', 'msi', 'apk', 'dmg'].includes(ext)) {
-      return <AppWindow className="w-4 h-4 text-emerald-400 shrink-0" />;
+    if (['exe', 'msi', 'dmg', 'deb', 'rpm'].includes(ext)) {
+      return <AppWindow className="w-4 h-4 text-indigo-400 shrink-0" />;
     }
     return <File className="w-4 h-4 text-slate-400 shrink-0" />;
   };

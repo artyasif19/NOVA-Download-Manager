@@ -238,6 +238,13 @@ export async function invokeCommand<T>(cmd: string, args?: Record<string, any>):
         if (parsed.error) throw new Error(parsed.error);
         return (parsed.id || req.id) as T;
       }
+      case 'start_torrent': {
+        const req = normalizedArgs?.request || {};
+        const res = bridge.startTorrent(JSON.stringify(req));
+        const parsed = JSON.parse(res || '{}');
+        if (parsed.error) throw new Error(parsed.error);
+        return (parsed.id || req.id) as T;
+      }
       case 'pause_download':
         bridge.pauseDownload(String(normalizedArgs?.id || ''));
         return undefined as T;

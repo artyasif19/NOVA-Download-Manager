@@ -16,10 +16,15 @@ import {
   SlidersHorizontal,
   ListChecks,
   Film,
-  Archive,
+  Music,
+  FileArchive,
   FileText,
-  Cpu,
+  Smartphone,
+  Package,
+  Image as ImageIcon,
+  Magnet,
   Globe,
+  Video,
   ClipboardPaste,
   Loader2,
   CheckCircle2,
@@ -111,23 +116,51 @@ function getHostLabel(url: string): string {
   }
 }
 
-function fileCategoryIcon(category: DownloadItem['category'], protocol?: DownloadProtocol) {
-  if (protocol === 'torrent') return MagnetOrGlobe;
-  switch (category) {
-    case 'video_audio':
-      return Film;
-    case 'compressed':
-      return Archive;
-    case 'documents':
-      return FileText;
-    case 'applications':
-      return Cpu;
-    default:
-      return Globe;
-  }
+interface FileVisualBadge {
+  Icon: React.FC<{ className?: string }>;
+  badge: string;
+  colorClass: string;
+  bgClass: string;
 }
 
-const MagnetOrGlobe = Globe;
+function getFileVisualBadge(filename: string, protocol?: DownloadProtocol): FileVisualBadge {
+  const ext = getFileExtension(filename);
+  if (protocol === 'torrent' || ext === 'torrent') {
+    return { Icon: Magnet, badge: 'TOR', colorClass: 'text-emerald-400', bgClass: 'bg-emerald-500/15 border-emerald-500/30' };
+  }
+  if (ext === 'apk' || ext === 'xapk' || ext === 'apks') {
+    return { Icon: Smartphone, badge: 'APK', colorClass: 'text-emerald-400', bgClass: 'bg-emerald-500/15 border-emerald-500/30' };
+  }
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v', '3gp'].includes(ext) || protocol === 'hls' || protocol === 'video') {
+    return { Icon: Film, badge: (ext || 'VID').toUpperCase().slice(0, 4), colorClass: 'text-cyan-400', bgClass: 'bg-cyan-500/15 border-cyan-500/30' };
+  }
+  if (['mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'opus', 'wma'].includes(ext)) {
+    return { Icon: Music, badge: (ext || 'AUD').toUpperCase().slice(0, 4), colorClass: 'text-violet-400', bgClass: 'bg-violet-500/15 border-violet-500/30' };
+  }
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'zst'].includes(ext)) {
+    return { Icon: FileArchive, badge: (ext || 'ZIP').toUpperCase().slice(0, 4), colorClass: 'text-amber-400', bgClass: 'bg-amber-500/15 border-amber-500/30' };
+  }
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'svg', 'bmp'].includes(ext)) {
+    return { Icon: ImageIcon, badge: (ext === 'jpeg' ? 'JPG' : ext || 'IMG').toUpperCase().slice(0, 4), colorClass: 'text-pink-400', bgClass: 'bg-pink-500/15 border-pink-500/30' };
+  }
+  if (['exe', 'msi', 'deb', 'rpm', 'dmg', 'appimage'].includes(ext)) {
+    return { Icon: Package, badge: (ext || 'APP').toUpperCase().slice(0, 4), colorClass: 'text-indigo-400', bgClass: 'bg-indigo-500/15 border-indigo-500/30' };
+  }
+  if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'epub', 'txt', 'csv'].includes(ext)) {
+    return { Icon: FileText, badge: (ext || 'DOC').toUpperCase().slice(0, 4), colorClass: 'text-sky-400', bgClass: 'bg-sky-500/15 border-sky-500/30' };
+  }
+  return { Icon: Globe, badge: (ext || 'FILE').toUpperCase().slice(0, 4), colorClass: 'text-slate-300', bgClass: 'bg-white/[0.08] border-white/[0.14]' };
+}
+
+interface MediaOption {
+  id: string;
+  type: 'video' | 'photo' | 'audio';
+  label: string;
+  url: string;
+  quality?: string;
+  ext?: string;
+  filename: string;
+}
 
 export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   downloads,
@@ -162,6 +195,11 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const [probeSupportsRange, setProbeSupportsRange] = useState(true);
   const [probeIsFolder, setProbeIsFolder] = useState(false);
   const [probeHint, setProbeHint] = useState('');
+  const [mediaPlatform, setMediaPlatform] = useState('');
+  const [mediaTitle, setMediaTitle] = useState('');
+  const [mediaOptions, setMediaOptions] = useState<MediaOption[]>([]);
+  const [selectedMediaId, setSelectedMediaId] = useState('');
+  const [mediaNotice, setMediaNotice] = useState('');
   const [connections, setConnections] = useState(Math.min(16, Math.max(1, settings.maxConnectionsPerDownload || 8)));
   const probeTimerRef = useRef<number | null>(null);
 
@@ -200,6 +238,11 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       setProbeSize(0);
       setProbeHint('');
       setProbeIsFolder(false);
+      setMediaPlatform('');
+      setMediaTitle('');
+      setMediaOptions([]);
+      setSelectedMediaId('');
+      setMediaNotice('');
       if (!filenameTouched) setFilenameInput('');
       return;
     }
@@ -218,6 +261,11 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       setProbing(true);
       setProbeHint('');
       setProbeIsFolder(false);
+      setMediaPlatform('');
+      setMediaTitle('');
+      setMediaOptions([]);
+      setSelectedMediaId('');
+      setMediaNotice('');
       try {
         // Check if it is an HTTP/FTP directory index (e.g. BDIX server) first when no file extension
         const looksLikeFolder =
@@ -261,6 +309,22 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           } catch {
             /* ignore */
           }
+        }
+        if (info?.is_media_page) {
+          const opts: MediaOption[] = Array.isArray(info.media_options) ? info.media_options : [];
+          setMediaPlatform(String(info.media_platform || 'Social Media'));
+          setMediaTitle(String(info.media_title || info.filename || ''));
+          setMediaOptions(opts);
+          setMediaNotice(String(info.media_notice || ''));
+          if (opts.length > 0) {
+            const first = opts[0];
+            setSelectedMediaId(first.id);
+            if (!filenameTouched) setFilenameInput(first.filename);
+            setProbeHint(`${info.media_platform || 'Media'} ready — choose Video or Photo`);
+          } else {
+            setProbeHint(String(info.media_notice || 'No direct media found on page'));
+          }
+          return;
         }
         const total = Number(info?.total_bytes || 0);
         const supportsRange = Boolean(info?.supports_range);
@@ -329,12 +393,17 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
     const raw = urlInput.trim();
     if (!raw) return;
 
-    const normalized = normalizeSmartUrl(raw);
+    const chosenMedia = mediaOptions.find((m) => m.id === selectedMediaId) || mediaOptions[0];
+    const targetRaw = chosenMedia ? chosenMedia.url : raw;
+    const normalized = normalizeSmartUrl(targetRaw);
     const protocol: DownloadProtocol = /^magnet:/i.test(normalized)
       ? 'torrent'
+      : chosenMedia?.url?.toLowerCase().includes('.m3u8')
+      ? 'hls'
       : detectProtocol(normalized);
     const finalName =
       filenameInput.trim() ||
+      chosenMedia?.filename ||
       extractMobileFilename(normalized) ||
       `download_${Date.now()}`;
     const ext = getFileExtension(finalName);
@@ -344,13 +413,13 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       url: normalized,
       filename: finalName,
       directory: settings.defaultFolder,
-      totalBytes: probeSize,
+      totalBytes: chosenMedia ? 0 : probeSize,
       downloadedBytes: 0,
       speed: 0,
       status: startNow ? 'downloading' : 'queued',
       category: categorizeExtension(ext),
       protocol,
-      segmentsCount: probeSupportsRange ? connections : 1,
+      segmentsCount: chosenMedia ? 4 : probeSupportsRange ? connections : 1,
       segments: [],
       supportsRange: probeSupportsRange,
       isResumable: probeSupportsRange,
@@ -365,6 +434,10 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
     setFilenameTouched(false);
     setProbeSize(0);
     setProbeHint('');
+    setMediaPlatform('');
+    setMediaOptions([]);
+    setSelectedMediaId('');
+    setMediaNotice('');
     setTab('tasks');
   };
 
@@ -567,7 +640,8 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               </div>
             ) : (
               visibleDownloads.map((item) => {
-                const Icon = fileCategoryIcon(item.category, item.protocol);
+                const visual = getFileVisualBadge(item.filename, item.protocol);
+                const Icon = visual.Icon;
                 const pct =
                   item.totalBytes > 0
                     ? Math.min(100, Math.round((item.downloadedBytes / item.totalBytes) * 100))
@@ -581,11 +655,14 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-2xl border p-3.5 backdrop-blur-xl transition-all ${cardSurface}`}
+                    className={`rounded-2xl border p-3.5 backdrop-blur-xl ${cardSurface}`}
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-white/[0.09] border border-white/[0.12] flex items-center justify-center shrink-0 mt-0.5">
-                        <Icon className={`w-5 h-5 ${isDone ? 'text-emerald-400' : isError ? 'text-rose-400' : accentClasses.text}`} />
+                      <div className={`w-11 h-11 rounded-2xl border flex flex-col items-center justify-center shrink-0 mt-0.5 ${isError ? 'bg-rose-500/15 border-rose-500/30' : visual.bgClass}`}>
+                        <Icon className={`w-5 h-5 ${isDone ? 'text-emerald-400' : isError ? 'text-rose-400' : visual.colorClass}`} />
+                        <span className={`text-[8.5px] font-extrabold leading-none mt-0.5 tracking-wider ${isError ? 'text-rose-300' : visual.colorClass}`}>
+                          {visual.badge}
+                        </span>
                       </div>
 
                       <div className="flex-1 min-w-0">
@@ -779,7 +856,15 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                         {entry.is_dir ? (
                           <Folder className={`w-5 h-5 shrink-0 ${accentClasses.text}`} />
                         ) : (
-                          <FileIcon className="w-5 h-5 shrink-0 text-slate-400" />
+                          (() => {
+                            const ev = getFileVisualBadge(entry.name);
+                            const EIcon = ev.Icon;
+                            return (
+                              <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${ev.bgClass}`}>
+                                <EIcon className={`w-4 h-4 ${ev.colorClass}`} />
+                              </div>
+                            );
+                          })()
                         )}
                         <div className="min-w-0">
                           <div className="text-xs font-medium truncate">{entry.name}</div>
@@ -943,8 +1028,8 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                   <Sparkles className={`w-4 h-4 ${accentClasses.text}`} />
                   <span className="text-sm font-bold">NOVA Download Manager</span>
                 </div>
-                <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${accentClasses.badge}`}>
-                  v2.6.2
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${accentClasses.badge}`}>
+                  v2.6.3
                 </span>
               </div>
               <p className="text-xs font-medium">{tr(settings.language, 'developedBy')}</p>
@@ -1052,17 +1137,65 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                 </button>
               </div>
 
-              {(probing || probeSize > 0 || probeHint) && (
+              {(probing || probeSize > 0 || probeHint || mediaOptions.length > 0) && (
                 <div className="px-3.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-between text-[11px]">
                   <span className="text-slate-300 flex items-center gap-1.5 truncate">
                     {probing && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
-                    <span>{probing ? 'Checking link details...' : probeHint || 'Link ready'}</span>
+                    <span>{probing ? 'Analyzing link & media streams...' : probeHint || 'Link ready'}</span>
                   </span>
                   {probeSize > 0 && (
                     <span className={`font-mono font-bold shrink-0 ${accentClasses.text}`}>
                       {formatBytes(probeSize)}
                     </span>
                   )}
+                </div>
+              )}
+
+              {/* Social Media Choice: Ask Video, Photo, or Audio when shared/pasted from IG, FB, Threads, X, TikTok, YT */}
+              {mediaPlatform && mediaOptions.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-slate-200">
+                      {mediaPlatform}: Download Video or Photo?
+                    </span>
+                    <span className="text-slate-400 truncate max-w-[45%]">{mediaTitle}</span>
+                  </div>
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
+                    {mediaOptions.map((opt) => {
+                      const active = (selectedMediaId || mediaOptions[0]?.id) === opt.id;
+                      const OptIcon = opt.type === 'photo' ? ImageIcon : opt.type === 'audio' ? Music : Video;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedMediaId(opt.id);
+                            setFilenameTouched(false);
+                            setFilenameInput(opt.filename);
+                          }}
+                          className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 ${
+                            active
+                              ? `${accentClasses.bg} text-slate-950 border-transparent font-bold`
+                              : 'bg-white/[0.06] border-white/[0.1] text-slate-200'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 text-xs min-w-0">
+                            <OptIcon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{opt.label}</span>
+                          </span>
+                          <span className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded ${active ? 'bg-black/20 text-slate-950' : 'bg-white/[0.08] text-slate-300'}`}>
+                            {opt.type}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {mediaNotice && mediaOptions.length === 0 && !probing && (
+                <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
+                  {mediaNotice}
                 </div>
               )}
 
