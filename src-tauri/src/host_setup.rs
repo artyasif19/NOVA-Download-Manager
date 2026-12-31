@@ -221,62 +221,89 @@ fn write_stored_zip(src_dir: &Path, out_file: &Path) -> std::io::Result<()> {
     std::fs::write(out_file, archive)
 }
 
+fn reg_query_app_path(exe_name: &str) -> Option<PathBuf> {
+    for hive in ["HKCU", "HKLM"] {
+        let key = format!(r"{}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{}", hive, exe_name);
+        let mut cmd = Command::new("reg");
+        cmd.args(["query", &key, "/ve"]);
+        hide_window(&mut cmd);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    if let Some(idx) = line.find("REG_SZ") {
+                        let candidate = line[idx + 6..].trim().trim_matches('"');
+                        let p = PathBuf::from(candidate);
+                        if p.is_file() {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_browser_executable(browser: &str) -> Option<PathBuf> {
     let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
     let pf86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".to_string());
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
 
-    let candidates: Vec<PathBuf> = match browser {
-        "chrome" => vec![
+    let (candidates, app_exe): (Vec<PathBuf>, &str) = match browser {
+        "chrome" => (vec![
             PathBuf::from(&pf).join(r"Google\Chrome\Application\chrome.exe"),
             PathBuf::from(&pf86).join(r"Google\Chrome\Application\chrome.exe"),
             PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe"),
-        ],
-        "edge" => vec![
+        ], "chrome.exe"),
+        "edge" => (vec![
             PathBuf::from(&pf86).join(r"Microsoft\Edge\Application\msedge.exe"),
             PathBuf::from(&pf).join(r"Microsoft\Edge\Application\msedge.exe"),
-        ],
-        "brave" => vec![
+        ], "msedge.exe"),
+        "brave" => (vec![
             PathBuf::from(&pf).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
             PathBuf::from(&pf86).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
             PathBuf::from(&local).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ],
-        "opera" => vec![
+        ], "brave.exe"),
+        "opera" => (vec![
             PathBuf::from(&local).join(r"Programs\Opera\opera.exe"),
             PathBuf::from(&pf).join(r"Opera\opera.exe"),
-        ],
-        "opera_gx" => vec![
+        ], "opera.exe"),
+        "opera_gx" => (vec![
             PathBuf::from(&local).join(r"Programs\Opera GX\opera.exe"),
-        ],
-        "vivaldi" => vec![
+            PathBuf::from(&local).join(r"Programs\Opera GX\launcher.exe"),
+        ], "opera.exe"),
+        "vivaldi" => (vec![
             PathBuf::from(&local).join(r"Vivaldi\Application\vivaldi.exe"),
             PathBuf::from(&pf).join(r"Vivaldi\Application\vivaldi.exe"),
-        ],
-        "chromium" => vec![
+        ], "vivaldi.exe"),
+        "chromium" => (vec![
             PathBuf::from(&local).join(r"Chromium\Application\chrome.exe"),
             PathBuf::from(&pf).join(r"Chromium\Application\chrome.exe"),
-        ],
-        "firefox" => vec![
+        ], "chrome.exe"),
+        "firefox" => (vec![
             PathBuf::from(&pf).join(r"Mozilla Firefox\firefox.exe"),
             PathBuf::from(&pf86).join(r"Mozilla Firefox\firefox.exe"),
-        ],
-        "zen" => vec![
+        ], "firefox.exe"),
+        "zen" => (vec![
             PathBuf::from(&pf).join(r"Zen Browser\zen.exe"),
             PathBuf::from(&local).join(r"Programs\Zen Browser\zen.exe"),
-        ],
-        "librewolf" => vec![
+        ], "zen.exe"),
+        "librewolf" => (vec![
             PathBuf::from(&pf).join(r"LibreWolf\librewolf.exe"),
             PathBuf::from(&pf86).join(r"LibreWolf\librewolf.exe"),
-        ],
-        "floorp" => vec![
+        ], "librewolf.exe"),
+        "floorp" => (vec![
             PathBuf::from(&pf).join(r"Ablaze Floorp\floorp.exe"),
-        ],
-        "waterfox" => vec![
+        ], "floorp.exe"),
+        "waterfox" => (vec![
             PathBuf::from(&pf).join(r"Waterfox\waterfox.exe"),
-        ],
-        _ => Vec::new(),
+        ], "waterfox.exe"),
+        _ => (Vec::new(), ""),
     };
-    candidates.into_iter().find(|p| p.is_file())
+    candidates.into_iter().find(|p| p.is_file()).or_else(|| {
+        if app_exe.is_empty() { None } else { reg_query_app_path(app_exe) }
+    })
 }
 
 pub fn detect_installed_browsers() -> Vec<String> {

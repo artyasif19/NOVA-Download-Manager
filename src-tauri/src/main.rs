@@ -603,7 +603,15 @@ fn start_local_ipc_service(engine: Arc<DownloadEngine>, db: Arc<Database>, video
                                 .filter(|s| !s.trim().is_empty())
                                 .map(|s| s.trim().to_string());
 
-                            if is_torrent_link {
+                            let is_auto = val.get("autoIntercept").and_then(|b| b.as_bool()).unwrap_or(false);
+                            let total_hint = val.get("total_bytes").or_else(|| val.get("totalBytes")).and_then(|t| t.as_u64()).unwrap_or(0);
+                            if is_auto && total_hint > 0 && total_hint < 1024 {
+                                (false, serde_json::json!({
+                                    "status": "rejected",
+                                    "accepted": false,
+                                    "reason": "Ignored tiny browser background resource"
+                                }).to_string())
+                            } else if is_torrent_link {
                                 // Magnet or .torrent link clicked in the browser: open the torrent pop-up (with cookies for TorrentBD etc.)
                                 match video_mgr.app_handle() {
                                     Some(app) => {

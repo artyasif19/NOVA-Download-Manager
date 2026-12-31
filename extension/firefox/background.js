@@ -241,7 +241,7 @@ browser.runtime.onInstalled.addListener(() => {
 
   browser.contextMenus.create({
     id: "nova-force-download",
-    title: "Force Download with NOVA",
+    title: "Capture Media / Direct Link with NOVA",
     contexts: ["all"]
   });
 
@@ -342,10 +342,19 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
 
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:", "ftp:", "ftps:", "sftp:"]);
 
+const AUTO_INTERCEPT_TIMESTAMPS = [];
+
 // Intercept browser downloads (on by default, can be switched off in the extension settings)
 browser.downloads.onCreated.addListener(async (downloadItem) => {
   const settings = await browser.storage.local.get(["autoIntercept"]);
   if (settings.autoIntercept === false) return;
+
+  if (downloadItem.state && downloadItem.state !== "in_progress") return;
+  if (downloadItem.startTime) {
+    const startedMs = Date.parse(downloadItem.startTime);
+    if (!Number.isNaN(startedMs) && Date.now() - startedMs > 15000) return;
+  }
+  if (downloadItem.totalBytes > 0 && downloadItem.totalBytes < 1024) return;
 
   const url = downloadItem.url;
   if (!url) return;
@@ -357,22 +366,31 @@ browser.downloads.onCreated.addListener(async (downloadItem) => {
     return;
   }
   if (!SUPPORTED_PROTOCOLS.has(parsedUrl.protocol)) return;
+  if (parsedUrl.hostname === "127.0.0.1" || parsedUrl.hostname === "localhost") return;
 
   const { excludedDomains } = await browser.storage.local.get("excludedDomains");
   if (excludedDomains && excludedDomains.some(d => parsedUrl.hostname.includes(d))) return;
 
   const now = Date.now();
+  while (AUTO_INTERCEPT_TIMESTAMPS.length > 0 && now - AUTO_INTERCEPT_TIMESTAMPS[0] > 3000) {
+    AUTO_INTERCEPT_TIMESTAMPS.shift();
+  }
+  if (AUTO_INTERCEPT_TIMESTAMPS.length >= 2) return;
+
   if (RECENT_DOWNLOADS_CACHE.has(url)) {
     const prev = RECENT_DOWNLOADS_CACHE.get(url);
     if (now - prev < DUP_TIMEOUT_MS) return;
   }
   RECENT_DOWNLOADS_CACHE.set(url, now);
+  AUTO_INTERCEPT_TIMESTAMPS.push(now);
 
   const cookies = await getCookiesForUrl(url);
+  const guessedName = hasRealExtension(downloadItem.filename) ? downloadItem.filename : extractFilename(downloadItem.url);
   const response = await novaSend({
     action: "can_handle",
+    autoIntercept: true,
     url: downloadItem.url,
-    filename: downloadItem.filename || extractFilename(downloadItem.url),
+    filename: guessedName || "",
     referrer: downloadItem.referrer || parsedUrl.origin,
     totalBytes: downloadItem.totalBytes > 0 ? downloadItem.totalBytes : undefined,
     mimeType: downloadItem.mime,
@@ -413,16 +431,17 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (streamReferer) streamHeaders["Referer"] = streamReferer;
     if (bestStream && bestStream.origin) streamHeaders["Origin"] = bestStream.origin;
 
+    const isYt = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test((() => { try { return new URL(targetUrl).hostname; } catch { return ""; } })());
     getCookiesForUrl(targetUrl).then(async (cookies) => {
-      const pageCookies = cookies || (await getCookiesForUrl(request.url));
+      const pageCookies = isYt ? undefined : (cookies || (await getCookiesForUrl(request.url)));
       novaSend({
         action: "can_handle",
         url: targetUrl,
         video: true,
         quality: request.quality || "best",
         title: request.pageTitle || (sender.tab && sender.tab.title) || "",
-        referrer: streamReferer,
-        headers: Object.keys(streamHeaders).length > 0 ? streamHeaders : undefined,
+        referrer: isYt ? undefined : streamReferer,
+        headers: !isYt && Object.keys(streamHeaders).length > 0 ? streamHeaders : undefined,
         cookies: pageCookies,
         client: "firefox-extension",
         timestamp: Date.now()
@@ -444,14 +463,15 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const bestStream = typeof tabId === "number" ? pickBestStreamForTab(tabId) : null;
     const directSrc = /^https?:/i.test(request.directSrc || "") && !/^blob:/i.test(request.directSrc || "") ? request.directSrc : null;
     const probeTarget = async (urlToProbe, refUrl, origUrl) => {
-      const cookies = (await getCookiesForUrl(urlToProbe)) || (await getCookiesForUrl(request.url));
+      const isYt = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test((() => { try { return new URL(urlToProbe).hostname; } catch { return ""; } })());
+      const cookies = isYt ? undefined : ((await getCookiesForUrl(urlToProbe)) || (await getCookiesForUrl(request.url)));
       const hdrs = {};
-      if (refUrl) hdrs["Referer"] = refUrl;
-      if (origUrl) hdrs["Origin"] = origUrl;
+      if (!isYt && refUrl) hdrs["Referer"] = refUrl;
+      if (!isYt && origUrl) hdrs["Origin"] = origUrl;
       return novaSend({
         action: "video_info",
         url: urlToProbe,
-        referer: refUrl || undefined,
+        referer: !isYt && refUrl ? refUrl : undefined,
         headers: Object.keys(hdrs).length > 0 ? hdrs : undefined,
         cookies
       }, 90000);
@@ -520,12 +540,27 @@ async function sendDownloadToNova(payload) {
   });
 }
 
+function hasRealExtension(name) {
+  const n = (name || "").trim();
+  return /\.[a-z0-9]{1,8}$/i.test(n) && !/\.(dat|bin|tmp|part|crdownload)$/i.test(n);
+}
+
 function extractFilename(urlStr) {
   try {
     const u = new URL(urlStr);
+    for (const key of ["filename", "file", "name", "fn", "dl", "title"]) {
+      const v = u.searchParams.get(key);
+      if (v && hasRealExtension(v)) return decodeURIComponent(v.trim());
+    }
+    const rcd = u.searchParams.get("response-content-disposition");
+    if (rcd) {
+      const m = rcd.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i);
+      if (m && m[1] && hasRealExtension(m[1])) return decodeURIComponent(m[1].trim());
+    }
     const p = u.pathname.split("/").filter(Boolean).pop();
-    return p ? decodeURIComponent(p) : "download.bin";
+    const decoded = p ? decodeURIComponent(p) : "";
+    return hasRealExtension(decoded) ? decoded : "";
   } catch {
-    return "download.bin";
+    return "";
   }
 }

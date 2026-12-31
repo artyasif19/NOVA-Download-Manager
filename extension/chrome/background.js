@@ -273,7 +273,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
     chrome.contextMenus.create({
       id: "nova-force-download",
-      title: "Force Download with NOVA",
+      title: "Capture Media / Direct Link with NOVA",
       contexts: ["all"]
     });
 
@@ -396,10 +396,22 @@ async function getCookiesForUrl(url) {
   }
 }
 
+// Rate limiter so browser startup / download-burst never floods NOVA popups
+const AUTO_INTERCEPT_TIMESTAMPS = [];
+
 // Intercept browser downloads (on by default, can be switched off in the extension popup)
 chrome.downloads.onCreated.addListener(async (downloadItem) => {
   const { autoIntercept } = await chrome.storage.local.get(["autoIntercept"]);
   if (autoIntercept === false) return;
+
+  // Never intercept restored/completed history items on browser startup or extension self-loops
+  if (downloadItem.state && downloadItem.state !== "in_progress") return;
+  if (downloadItem.byExtensionId && downloadItem.byExtensionId === chrome.runtime.id) return;
+  if (downloadItem.startTime) {
+    const startedMs = Date.parse(downloadItem.startTime);
+    if (!Number.isNaN(startedMs) && Date.now() - startedMs > 15000) return;
+  }
+  if (downloadItem.totalBytes > 0 && downloadItem.totalBytes < 1024) return;
 
   const url = downloadItem.url;
   if (!url) return;
@@ -412,23 +424,32 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     return;
   }
   if (!SUPPORTED_PROTOCOLS.has(parsedUrl.protocol)) return;
+  if (parsedUrl.hostname === "127.0.0.1" || parsedUrl.hostname === "localhost") return;
 
   const { excludedDomains } = await chrome.storage.local.get("excludedDomains");
   if (excludedDomains && excludedDomains.some(d => parsedUrl.hostname.includes(d))) return;
 
-  // Duplicate prevention (avoids loops for downloads started by NOVA itself)
+  // Duplicate + burst prevention (avoids loops & OOM popup floods)
   const now = Date.now();
+  while (AUTO_INTERCEPT_TIMESTAMPS.length > 0 && now - AUTO_INTERCEPT_TIMESTAMPS[0] > 3000) {
+    AUTO_INTERCEPT_TIMESTAMPS.shift();
+  }
+  if (AUTO_INTERCEPT_TIMESTAMPS.length >= 2) return;
+
   if (RECENT_DOWNLOADS_CACHE.has(url)) {
     const prev = RECENT_DOWNLOADS_CACHE.get(url);
     if (now - prev < DUP_TIMEOUT_MS) return;
   }
   RECENT_DOWNLOADS_CACHE.set(url, now);
+  AUTO_INTERCEPT_TIMESTAMPS.push(now);
 
   const cookies = await getCookiesForUrl(url);
+  const guessedName = hasRealExtension(downloadItem.filename) ? downloadItem.filename : extractFilename(downloadItem.url);
   const handoffPayload = {
     action: "can_handle",
+    autoIntercept: true,
     url: downloadItem.url,
-    filename: downloadItem.filename || extractFilename(downloadItem.url),
+    filename: guessedName || "",
     referrer: downloadItem.referrer || parsedUrl.origin,
     totalBytes: downloadItem.totalBytes > 0 ? downloadItem.totalBytes : undefined,
     mimeType: downloadItem.mime,
@@ -475,16 +496,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (streamReferer) streamHeaders["Referer"] = streamReferer;
     if (bestStream && bestStream.origin) streamHeaders["Origin"] = bestStream.origin;
 
+    const isYt = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test((() => { try { return new URL(targetUrl).hostname; } catch { return ""; } })());
     getCookiesForUrl(targetUrl).then(async (cookies) => {
-      const pageCookies = cookies || (await getCookiesForUrl(message.url));
+      const pageCookies = isYt ? undefined : (cookies || (await getCookiesForUrl(message.url)));
       novaSend({
         action: "can_handle",
         url: targetUrl,
         video: true,
         quality: message.quality || "best",
         title: message.pageTitle || (sender.tab && sender.tab.title) || "",
-        referrer: streamReferer,
-        headers: Object.keys(streamHeaders).length > 0 ? streamHeaders : undefined,
+        referrer: isYt ? undefined : streamReferer,
+        headers: !isYt && Object.keys(streamHeaders).length > 0 ? streamHeaders : undefined,
         cookies: pageCookies,
         client: "chromium-extension",
         timestamp: Date.now()
@@ -505,14 +527,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const bestStream = typeof tabId === "number" ? pickBestStreamForTab(tabId) : null;
     const directSrc = /^https?:/i.test(message.directSrc || "") && !/^blob:/i.test(message.directSrc || "") ? message.directSrc : null;
     const probeTarget = async (urlToProbe, refUrl, origUrl) => {
-      const cookies = (await getCookiesForUrl(urlToProbe)) || (await getCookiesForUrl(message.url));
+      const isYt = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test((() => { try { return new URL(urlToProbe).hostname; } catch { return ""; } })());
+      const cookies = isYt ? undefined : ((await getCookiesForUrl(urlToProbe)) || (await getCookiesForUrl(message.url)));
       const hdrs = {};
-      if (refUrl) hdrs["Referer"] = refUrl;
-      if (origUrl) hdrs["Origin"] = origUrl;
+      if (!isYt && refUrl) hdrs["Referer"] = refUrl;
+      if (!isYt && origUrl) hdrs["Origin"] = origUrl;
       return novaSend({
         action: "video_info",
         url: urlToProbe,
-        referer: refUrl || undefined,
+        referer: !isYt && refUrl ? refUrl : undefined,
         headers: Object.keys(hdrs).length > 0 ? hdrs : undefined,
         cookies
       }, 90000);
@@ -573,12 +596,27 @@ async function sendDownloadToNova(details, callback) {
   if (callback) callback(response);
 }
 
+function hasRealExtension(name) {
+  const n = (name || "").trim();
+  return /\.[a-z0-9]{1,8}$/i.test(n) && !/\.(dat|bin|tmp|part|crdownload)$/i.test(n);
+}
+
 function extractFilename(url) {
   try {
     const parsed = new URL(url);
+    for (const key of ["filename", "file", "name", "fn", "dl", "title"]) {
+      const v = parsed.searchParams.get(key);
+      if (v && hasRealExtension(v)) return decodeURIComponent(v.trim());
+    }
+    const rcd = parsed.searchParams.get("response-content-disposition");
+    if (rcd) {
+      const m = rcd.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i);
+      if (m && m[1] && hasRealExtension(m[1])) return decodeURIComponent(m[1].trim());
+    }
     const parts = parsed.pathname.split("/").filter(Boolean);
-    return parts.length > 0 ? decodeURIComponent(parts[parts.length - 1]) : "download.dat";
+    const last = parts.length > 0 ? decodeURIComponent(parts[parts.length - 1]) : "";
+    return hasRealExtension(last) ? last : "";
   } catch {
-    return "download.dat";
+    return "";
   }
 }

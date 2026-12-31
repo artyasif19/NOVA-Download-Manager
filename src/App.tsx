@@ -21,6 +21,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ScheduleModal } from './components/ScheduleModal';
 import { AboutModal } from './components/AboutModal';
 import { WelcomeModal } from './components/WelcomeModal';
+import { MobileAppShell } from './components/MobileAppShell';
 import { 
   DownloadItem, 
   CategoryType, 
@@ -69,10 +70,25 @@ export default function App() {
   const autoAddRef = useRef(false);
   const lastSelectedIdRef = useRef<string | null>(null);
 
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () => isAndroidEnvironment() || (typeof window !== 'undefined' && window.innerWidth < 768)
+  );
+
+  // Keep mobile vs desktop UI responsive across phone/tablet/desktop viewports
+  useEffect(() => {
+    const onResize = () => {
+      setIsMobileViewport(isAndroidEnvironment() || window.innerWidth < 768);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   // Opens Add Download with a link (copied link, magnet: handler, second NOVA launch)
   const openAddWithLink = (url: string) => {
     setVideoPrefill({ url, nonce: Date.now() });
-    setIsAddModalOpen(true);
+    if (!isMobileViewport) {
+      setIsAddModalOpen(true);
+    }
   };
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
@@ -1124,6 +1140,55 @@ export default function App() {
         </div>
       )}
 
+      {isMobileViewport ? (
+        <>
+          <MobileAppShell
+            downloads={downloads}
+            settings={settings}
+            onUpdateSettings={(newSet) => setSettings(prev => ({ ...prev, ...newSet }))}
+            onAddDownload={handleAddDownload}
+            onResume={handleResume}
+            onPause={handlePause}
+            onDelete={handleDelete}
+            onRetry={handleRetry}
+            onOpenFile={handleOpenFile}
+            onDeleteByFilter={(mode) => handleDeleteByFilter(mode)}
+            onOpenWelcome={() => setIsWelcomeOpen(true)}
+            totalSpeed={totalSpeed}
+            activeCount={activeCount}
+            accentClasses={accentClasses}
+            prefillUrl={videoPrefill?.url}
+            prefillNonce={videoPrefill?.nonce}
+          />
+
+          <UpdateModal
+            info={updateInfo}
+            accentClasses={accentClasses}
+            onClose={() => setUpdateInfo(null)}
+            onSkip={(version) => {
+              setSettings((prev) => ({ ...prev, skippedVersion: version }));
+              setUpdateInfo(null);
+            }}
+          />
+
+          <WelcomeModal
+            isOpen={isWelcomeOpen}
+            onClose={() => setIsWelcomeOpen(false)}
+            dontShowAgain={settings.showWelcomeOnStartup === false}
+            onToggleDontShow={(hide) => setSettings((prev) => ({ ...prev, showWelcomeOnStartup: !hide }))}
+            language={settings.language || 'en'}
+            onChangeLanguage={(lang) => setSettings((prev) => ({ ...prev, language: lang }))}
+            accentClasses={accentClasses}
+          />
+
+          {toastMessage && (
+            <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-[#161a24] border border-white/[0.15] text-slate-100 text-xs px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-2 whitespace-nowrap">
+              <div className={`w-2 h-2 rounded-full ${accentClasses.bg}`} />
+              <span>{toastMessage}</span>
+            </div>
+          )}
+        </>
+      ) : (
       <div className="nova-liquid-shell relative z-10 h-full w-full flex flex-col overflow-hidden">
         {/* Windows 11 Fluent TitleBar */}
         <TitleBar
@@ -1258,34 +1323,6 @@ export default function App() {
           />
         )}
       </div>
-
-      {/* Mobile Bottom Navigation Bar (< md) */}
-      <nav className="md:hidden shrink-0 bg-[#101319] border-t border-white/[0.08] px-2 py-1.5 flex items-center justify-around text-[11px] z-40">
-        <button
-          onClick={() => setActiveView('downloads')}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg ${activeView === 'downloads' ? `${accentClasses.text} font-semibold bg-white/[0.08]` : 'text-slate-400'}`}
-        >
-          <span>{tr(settings.language, 'downloads')}</span>
-        </button>
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className={`px-3.5 py-1.5 rounded-full font-bold text-slate-950 ${accentClasses.bg} shadow-sm`}
-        >
-          + {tr(settings.language, 'addUrl')}
-        </button>
-        <button
-          onClick={() => setActiveView('video_sniffer')}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg ${activeView === 'video_sniffer' ? `${accentClasses.text} font-semibold bg-white/[0.08]` : 'text-slate-400'}`}
-        >
-          <span>{tr(settings.language, 'videoGrabber')}</span>
-        </button>
-        <button
-          onClick={() => setIsSettingsModalOpen(true)}
-          className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-slate-400"
-        >
-          <span>{tr(settings.language, 'settings')}</span>
-        </button>
-      </nav>
 
       {/* Modals */}
       <AddDownloadModal
@@ -1431,6 +1468,7 @@ export default function App() {
         </div>
       )}
       </div>
+      )}
     </div>
   );
 }

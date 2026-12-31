@@ -419,14 +419,20 @@ async fn run_job(
         .arg("--progress-template")
         .arg("download:NOVA|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.title)s");
 
+    let is_yt_url = {
+        let lu = url.to_ascii_lowercase();
+        lu.contains("youtube.com") || lu.contains("youtu.be") || lu.contains("youtube-nocookie.com")
+    };
     if let Some(ref browser) = cookies_browser {
         if !browser.is_empty() && browser != "none" {
             cmd.arg("--cookies-from-browser").arg(browser);
         }
     }
-    if let Some(ref ck) = cookies {
-        if !ck.trim().is_empty() {
-            cmd.arg("--add-header").arg(format!("Cookie: {}", ck.trim()));
+    if !is_yt_url {
+        if let Some(ref ck) = cookies {
+            if !ck.trim().is_empty() {
+                cmd.arg("--add-header").arg(format!("Cookie: {}", ck.trim()));
+            }
         }
     }
     for (k, v) in &headers {
@@ -969,14 +975,30 @@ pub async fn probe_video_with_options(
         }
     }
 
+    let is_yt = {
+        let lu = url.to_ascii_lowercase();
+        lu.contains("youtube.com") || lu.contains("youtu.be") || lu.contains("youtube-nocookie.com")
+    };
+    let effective_cookies = if is_yt && cookies_browser.is_none() {
+        None
+    } else {
+        cookies.as_deref()
+    };
+
     let mut resolved_stream_url: Option<String> = None;
-    let root = match run_ytdlp_json(&ytdlp, &url, cookies_browser.as_deref(), cookies.as_deref(), &hdrs).await {
+    let root = match run_ytdlp_json(&ytdlp, &url, cookies_browser.as_deref(), effective_cookies, &hdrs).await {
         Ok(val) => val,
         Err(first_err) => {
-            // If yt-dlp returned Unsupported URL on an embed/player page (e.g. cinesrc.st),
-            // scan the HTML/scripts for .m3u8 / .mpd / .mp4 streams and re-probe the stream!
+            // Retry YouTube cleanly without custom headers/cookies, or with web_safari client
             let low = first_err.to_ascii_lowercase();
-            if (low.contains("unsupported url") || low.contains("no video formats")) && !url.to_ascii_lowercase().contains(".m3u8") {
+            let clean_hdrs: HashMap<String, String> = HashMap::new();
+            if is_yt {
+                if let Ok(val) = run_ytdlp_json(&ytdlp, &url, None, None, &clean_hdrs).await {
+                    val
+                } else {
+                    return Err(first_err);
+                }
+            } else if (low.contains("unsupported url") || low.contains("no video formats")) && !url.to_ascii_lowercase().contains(".m3u8") {
                 if let Some(stream_url) = discover_stream_from_page(&url, &hdrs, cookies.as_deref()).await {
                     let mut stream_hdrs = hdrs.clone();
                     stream_hdrs.entry("Referer".to_string()).or_insert_with(|| url.clone());

@@ -1,8 +1,8 @@
 [package]
 name = "nova-download-manager"
-version = "2.6.1"
-description = "High-performance, privacy-first Windows download manager inspired by IDM"
-authors = ["NOVA Core Team"]
+version = "2.6.2"
+description = "Fast, multi-connection download manager built with Rust and Tauri 2"
+authors = ["Asif"]
 edition = "2021"
 
 [build-dependencies]

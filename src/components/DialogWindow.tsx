@@ -215,7 +215,8 @@ const ConfirmView: React.FC<{ data: ConfirmData; settings: AppSettings }> = ({ d
           });
           if (cancelled || !info) return;
           if (info.resolved_url) setResolvedUrl(info.resolved_url);
-          if (info.filename && (!data.filename || data.filename === 'download.dat' || data.filename === 'download.bin')) {
+          const hasExt = (n: string) => /\.[a-z0-9]{1,8}$/i.test((n || '').trim()) && !/\.(dat|bin|tmp|part)$/i.test((n || '').trim());
+          if (info.filename && (!data.filename || !hasExt(data.filename) || hasExt(info.filename))) {
             setFilename(info.filename);
             setCategory(categorizeExtension(getFileExtension(info.filename)));
           }

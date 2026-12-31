@@ -89,7 +89,7 @@ const ExtensionQuickSetup: React.FC<{ accentClasses: { bg: string; text: string 
       </div>
 
       <p className="text-[11px] text-slate-400">
-        Chrome, Edge & Firefox require one click to enable local extensions (browsers block silent third-party extension installs for security). Click <b>Launch with Extension</b> or enable <b>Developer mode → Load unpacked</b> once:
+        Browsers block silent third-party extension installation outside their official Web Stores. NOVA pre-registers the native messaging host for all 12 browsers above; close open windows of that browser and click <b>Launch</b>, or enable <b>Developer mode → Load unpacked</b> (Chromium) / <b>Install Add-on From File</b> (Firefox) once:
       </p>
 
       <div className="flex flex-wrap items-center gap-2">

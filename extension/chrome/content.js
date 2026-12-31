@@ -246,7 +246,7 @@
         });
       });
       if (!/^https?:/i.test(location.href)) return;
-      addHead("All resolutions, formats & bitrates");
+      addHead((cache.info && cache.info.title ? cache.info.title.slice(0, 44) : "All resolutions, formats & bitrates"));
       if (cache.loading) {
         const d = document.createElement("div"); d.className = "busy"; d.textContent = "Reading streams & resolutions..."; menu.appendChild(d);
       } else if (cache.error) {
@@ -307,11 +307,12 @@
       if (isVideoSitePage() || !direct) {
         // Page link -> NOVA video downloader or captured HLS/DASH stream
         if (!/^https?:/i.test(location.href)) { say("Cannot download this page.", true); return; }
+        const cleanTitle = (cache.info && cache.info.title) || (document.title || "").replace(/\s*-\s*YouTube$/i, "").trim();
         chrome.runtime.sendMessage({
           action: "send_video_page",
           url: location.href,
           quality: state.quality,
-          pageTitle: document.title || "",
+          pageTitle: cleanTitle,
           resolvedStreamUrl: cache.info && cache.info.resolved_url ? cache.info.resolved_url : undefined
         }, onReply);
       } else {
@@ -346,13 +347,22 @@
       });
       return best;
     }
+    let lastSeenUrl = location.href;
     function place() {
+      if (location.href !== lastSeenUrl) {
+        lastSeenUrl = location.href;
+        cache = { url: "", info: null, loading: false, error: "" };
+        closeMenu();
+      }
       const v = pickTarget();
       state.target = v;
       const fs = document.fullscreenElement;
       if (fs && host.parentElement !== fs && fs.nodeType === 1 && !(fs.tagName === "VIDEO")) fs.appendChild(host);
       else if (!fs && host.parentElement !== document.documentElement) document.documentElement.appendChild(host);
       if (!v) { wrap.classList.remove("show"); closeMenu(); return; }
+      if (cache.url !== location.href && !cache.loading && isVideoSitePage()) {
+        loadInfo();
+      }
       const r = v.getBoundingClientRect();
       const w = wrap.offsetWidth || 160;
       const left = Math.min(Math.max(8, r.right - w - 12), innerWidth - w - 8);

@@ -333,7 +333,7 @@ impl DownloadEngine {
             let head_req = apply_request_options(http_client.head(&current_url), &headers, &cookies);
             let head_res = head_req.send().await;
 
-            let (total_bytes, supports_range, mime_type, etag, disp_header, final_url) = match head_res {
+            let (mut total_bytes, mut supports_range, mut mime_type, mut etag, mut disp_header, mut final_url) = match head_res {
                 Ok(r) if r.status().is_success() => {
                     let final_u = r.url().to_string();
                     let mut bytes = 0u64;
@@ -413,11 +413,51 @@ impl DownloadEngine {
                 }
             };
 
+            // Many CDNs & file portals (e.g. filecr workers) omit Content-Disposition on HEAD and send it only on GET
+            if disp_header.is_none() && !final_url.ends_with('/') {
+                let candidate = extract_filename_from_url(&final_url);
+                if candidate.starts_with("download_") && candidate.ends_with(".dat") {
+                    if let Ok(r) = apply_request_options(
+                        http_client.get(&final_url).header(RANGE, "bytes=0-0"),
+                        &headers,
+                        &cookies,
+                    ).send().await {
+                        if r.status().is_success() {
+                            final_url = r.url().to_string();
+                            if let Some(d) = r.headers().get(reqwest::header::CONTENT_DISPOSITION).and_then(|v| v.to_str().ok()) {
+                                disp_header = Some(d.to_string());
+                            }
+                            if mime_type.is_none() {
+                                mime_type = r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(String::from);
+                            }
+                            if r.status().as_u16() == 206 {
+                                supports_range = true;
+                                if total_bytes == 0 {
+                                    if let Some(cr) = r.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
+                                        if let Some(slash_idx) = cr.rfind('/') {
+                                            let ts = cr[slash_idx + 1..].trim();
+                                            if ts != "*" { total_bytes = ts.parse::<u64>().unwrap_or(0); }
+                                        }
+                                    }
+                                }
+                            } else if total_bytes == 0 {
+                                if let Some(len) = r.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+                                    total_bytes = len.parse::<u64>().unwrap_or(0);
+                                }
+                            }
+                            if etag.is_none() {
+                                etag = r.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(String::from);
+                            }
+                        }
+                    }
+                }
+            }
+
             if final_url != current_url {
                 resolved_override = Some(final_url.clone());
             }
 
-            let filename = extract_filename(&final_url, disp_header.as_deref());
+            let filename = extract_filename_with_mime(&final_url, disp_header.as_deref(), mime_type.as_deref());
             let mime_lower = mime_type.as_deref().unwrap_or("").to_ascii_lowercase();
             let is_media_page = crate::video::is_video_page_url(&final_url);
             let is_torrent = filename.to_ascii_lowercase().ends_with(".torrent")
@@ -1966,30 +2006,97 @@ pub fn mask_credentials(url: &str) -> String {
 }
 
 pub fn extract_filename(url: &str, disposition: Option<&str>) -> String {
+    extract_filename_with_mime(url, disposition, None)
+}
+
+pub fn extension_from_mime(mime: Option<&str>) -> Option<&'static str> {
+    let m = mime?.split(';').next()?.trim().to_ascii_lowercase();
+    match m.as_str() {
+        "application/zip" | "application/x-zip-compressed" => Some("zip"),
+        "application/x-rar-compressed" | "application/vnd.rar" | "application/x-rar" => Some("rar"),
+        "application/x-7z-compressed" => Some("7z"),
+        "application/gzip" | "application/x-gzip" => Some("gz"),
+        "application/x-tar" => Some("tar"),
+        "application/x-msdownload" | "application/x-dosexec" | "application/vnd.microsoft.portable-executable" => Some("exe"),
+        "application/x-msi" => Some("msi"),
+        "application/x-iso9660-image" => Some("iso"),
+        "application/vnd.android.package-archive" => Some("apk"),
+        "application/pdf" => Some("pdf"),
+        "video/mp4" => Some("mp4"),
+        "video/x-matroska" => Some("mkv"),
+        "video/webm" => Some("webm"),
+        "audio/mpeg" => Some("mp3"),
+        _ => None,
+    }
+}
+
+pub fn extract_filename_with_mime(url: &str, disposition: Option<&str>, mime: Option<&str>) -> String {
     if let Some(disp) = disposition {
-        // RFC 5987 / RFC 6266 filename*=UTF-8''
-        if let Some(start) = disp.find("filename*=") {
+        let low = disp.to_ascii_lowercase();
+        if let Some(start) = low.find("filename*=") {
             let rest = &disp[start + 10..];
-            if let Some(utf_start) = rest.find("UTF-8''") {
-                let name = &rest[utf_start + 7..];
-                let end = name.find(';').unwrap_or(name.len());
-                let decoded = crate::directory_browser::percent_decode_str(name[..end].trim_matches('"').trim());
-                return sanitize_browser_filename(&decoded);
+            let rest_low = rest.to_ascii_lowercase();
+            let val_slice = if let Some(utf_start) = rest_low.find("utf-8''") {
+                &rest[utf_start + 7..]
+            } else {
+                rest.trim_start_matches(|c: char| c != '\'' && c != ';')
+                    .trim_start_matches('\'')
+            };
+            let end = val_slice.find(';').unwrap_or(val_slice.len());
+            let decoded = crate::directory_browser::percent_decode_str(
+                val_slice[..end].trim().trim_matches('"').trim_matches('\'').trim(),
+            );
+            let clean = sanitize_browser_filename(&decoded);
+            if !clean.is_empty() && clean != "download.dat" {
+                return clean;
             }
         }
-        if let Some(start) = disp.find("filename=") {
+        if let Some(start) = low.find("filename=") {
             let rest = &disp[start + 9..];
             let end = rest.find(';').unwrap_or(rest.len());
-            let decoded = crate::directory_browser::percent_decode_str(rest[..end].trim_matches('"').trim());
-            return sanitize_browser_filename(&decoded);
+            let decoded = crate::directory_browser::percent_decode_str(
+                rest[..end].trim().trim_matches('"').trim_matches('\'').trim(),
+            );
+            let clean = sanitize_browser_filename(&decoded);
+            if !clean.is_empty() && clean != "download.dat" {
+                return clean;
+            }
         }
     }
 
-    extract_filename_from_url(url)
+    let from_url = extract_filename_from_url(url);
+    if !from_url.ends_with(".dat") {
+        return from_url;
+    }
+    if let Some(ext) = extension_from_mime(mime) {
+        let stem = from_url.trim_end_matches(".dat");
+        return format!("{}.{}", stem, ext);
+    }
+    from_url
 }
 
 pub fn extract_filename_from_url(url: &str) -> String {
     if let Ok(parsed) = url::Url::parse(url) {
+        // 1. Check query parameters first (FileCR workers, Bunny/Cloudflare CDN, S3 signed URLs)
+        for (k, v) in parsed.query_pairs() {
+            let kl = k.to_ascii_lowercase();
+            if kl == "response-content-disposition" {
+                let disp_parsed = extract_filename_with_mime("", Some(&v), None);
+                if !disp_parsed.ends_with(".dat") {
+                    return disp_parsed;
+                }
+            }
+            if matches!(kl.as_str(), "filename" | "file" | "name" | "fn" | "dl" | "title") {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() && trimmed.contains('.') {
+                    let clean = sanitize_browser_filename(&crate::directory_browser::percent_decode_str(trimmed));
+                    if !clean.is_empty() && clean.contains('.') {
+                        return clean;
+                    }
+                }
+            }
+        }
+        // 2. Path segment with real file extension
         if let Some(segments) = parsed.path_segments() {
             if let Some(last) = segments.last() {
                 if !last.is_empty() && last.contains('.') {
