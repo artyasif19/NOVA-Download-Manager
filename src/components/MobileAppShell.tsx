@@ -49,11 +49,11 @@ import { LANGUAGE_PACK, tr } from '../i18n/translations';
 import { detectProtocol, isPrivateOrLocalHost, normalizeSmartUrl } from '../services/protocolParser';
 import {
   browseRemoteDirectory,
+  DirectoryEntry,
+  DirectoryListing,
+  invokeCommand,
   isNativeEngineEnvironment,
   pickFolder,
-  probeTargetUrl,
-  RemoteDirectoryEntry,
-  RemoteDirectoryListing,
 } from '../services/tauriBridge';
 
 interface MobileAppShellProps {
@@ -172,7 +172,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const [browseUrl, setBrowseUrl] = useState('');
   const [browseLoading, setBrowseLoading] = useState(false);
   const [browseError, setBrowseError] = useState('');
-  const [browseListing, setBrowseListing] = useState<RemoteDirectoryListing | null>(null);
+  const [browseListing, setBrowseListing] = useState<DirectoryListing | null>(null);
 
   const isLightTheme =
     settings.theme === 'light' ||
@@ -235,7 +235,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             const listing = await browseRemoteDirectory(normalized);
             if (listing && listing.entries && listing.entries.length > 0) {
               setProbeIsFolder(true);
-              setBrowseUrl(listing.url || normalized);
+              setBrowseUrl(listing.current_url || normalized);
               setBrowseListing(listing);
               setProbeHint(`Directory index (${listing.entries.length} items)`);
               setProbing(false);
@@ -246,17 +246,31 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           }
         }
 
-        const info = await probeTargetUrl(normalized, {
-          userAgent: settings.userAgent,
-          probeSegments: 1,
+        const info = await invokeCommand<any>('probe_target_url', {
+          url: normalized,
+          headers: settings.userAgent ? { 'User-Agent': settings.userAgent } : undefined,
         });
-        if (info.totalBytes > 0) setProbeSize(info.totalBytes);
-        setProbeSupportsRange(info.supportsRange);
-        if (!filenameTouched && info.filename) {
-          setFilenameInput(info.filename);
+        if (info?.is_directory) {
+          try {
+            const listing = await browseRemoteDirectory(info.url || normalized);
+            setProbeIsFolder(true);
+            setBrowseUrl(listing.current_url || normalized);
+            setBrowseListing(listing);
+            setProbeHint(`Directory index (${listing.entries.length} items)`);
+            return;
+          } catch {
+            /* ignore */
+          }
         }
-        if (info.totalBytes > 0) {
-          setProbeHint(info.supportsRange ? 'Resumable multi-connection link' : 'Single-stream link');
+        const total = Number(info?.total_bytes || 0);
+        const supportsRange = Boolean(info?.supports_range);
+        if (total > 0) setProbeSize(total);
+        setProbeSupportsRange(supportsRange);
+        if (!filenameTouched && info?.filename) {
+          setFilenameInput(String(info.filename));
+        }
+        if (total > 0) {
+          setProbeHint(supportsRange ? 'Resumable multi-connection link' : 'Single-stream link');
         }
       } catch (err: any) {
         setProbeHint(String(err?.message || '').slice(0, 80));
@@ -372,14 +386,14 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
     }
   };
 
-  const handleDownloadBrowseEntry = (entry: RemoteDirectoryEntry) => {
+  const handleDownloadBrowseEntry = (entry: DirectoryEntry) => {
     const ext = getFileExtension(entry.name);
     const newItem: DownloadItem = {
       id: `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       url: entry.url,
       filename: entry.name,
       directory: settings.defaultFolder,
-      totalBytes: entry.size || 0,
+      totalBytes: entry.size_bytes || 0,
       downloadedBytes: 0,
       speed: 0,
       status: 'downloading',
@@ -745,7 +759,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                         <ChevronLeft className="w-4 h-4" />
                       </button>
                     )}
-                    <span className="font-mono text-xs truncate">{browseListing.url}</span>
+                    <span className="font-mono text-xs truncate">{browseListing.current_url}</span>
                   </div>
                   <span className={`text-[11px] shrink-0 ${mutedText}`}>
                     {browseListing.entries.length} items
@@ -769,9 +783,13 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                         )}
                         <div className="min-w-0">
                           <div className="text-xs font-medium truncate">{entry.name}</div>
-                          {!entry.is_dir && entry.size ? (
+                          {!entry.is_dir && entry.size_bytes ? (
                             <div className={`text-[11px] font-mono ${mutedText}`}>
-                              {formatBytes(entry.size)}
+                              {formatBytes(entry.size_bytes)}
+                            </div>
+                          ) : !entry.is_dir && entry.size_label ? (
+                            <div className={`text-[11px] font-mono ${mutedText}`}>
+                              {entry.size_label}
                             </div>
                           ) : null}
                         </div>
